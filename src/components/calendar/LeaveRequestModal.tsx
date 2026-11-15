@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { Textarea } from "@/components/ui/textarea";
-import { formatRangeHu, isISODate, workdaysBetween } from "@/lib/dates";
+import { formatRangeHu, isISODate, workdaysBetween, nextWorkdayISO } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
 type LeaveType = "vacation" | "sick";
@@ -29,8 +29,9 @@ function LeaveRequestForm({
 }) {
   const [state, action] = useActionState(createLeaveRequestAction, null);
   const [type, setType] = useState<LeaveType>(initialType);
-  const [start, setStart] = useState(today);
-  const [end, setEnd] = useState(today);
+  // Hétvégén a következő munkanap az alapértelmezés (különben rögtön „nincs munkanap” lenne).
+  const [start, setStart] = useState(() => nextWorkdayISO(today));
+  const [end, setEnd] = useState(() => nextWorkdayISO(today));
 
   const validRange = isISODate(start) && isISODate(end) && end >= start;
   const workdays = validRange ? workdaysBetween(start, end) : [];

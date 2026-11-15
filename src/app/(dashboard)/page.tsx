@@ -11,7 +11,7 @@ import { requireSession, withMember, type MemberContext } from "@/lib/auth";
 import { hasV2Schema } from "@/lib/schema";
 import type { PatternDays, ScheduleLike } from "@/lib/schedule-resolver";
 import type { Role, WorkHours } from "@/lib/database.types";
-import { getRange, isISODate, nowMinutesBudapest, todayISO, VIEW_MODES, type ViewMode } from "@/lib/dates";
+import { getRange, isISODate, nextWorkdayISO, nowMinutesBudapest, todayISO, VIEW_MODES, type ViewMode } from "@/lib/dates";
 
 export const metadata: Metadata = { title: "Csapatnaptár" };
 
@@ -27,7 +27,8 @@ export default async function DashboardPage({
   const ctx = session as MemberContext;
   const today = todayISO();
   const view: ViewMode = VIEW_MODES.includes(params.view as ViewMode) ? (params.view as ViewMode) : "week";
-  const anchor = isISODate(params.date) ? params.date : today;
+  // Hétvégén alapból már a következő hetet mutatjuk (a lezárt hét kevésbé érdekes).
+  const anchor = isISODate(params.date) ? params.date : nextWorkdayISO(today);
   const { start, end, days } = getRange(view, anchor);
 
   const v2 = await hasV2Schema();
@@ -95,7 +96,7 @@ export default async function DashboardPage({
         />
       )}
 
-      <CalendarToolbar view={view} anchor={anchor} start={start} end={end} isCurrent={today >= start && today <= end} />
+      <CalendarToolbar view={view} anchor={anchor} start={start} end={end} isCurrent={nextWorkdayISO(today) >= start && nextWorkdayISO(today) <= end} />
 
       <TeamMatrix
         members={members}

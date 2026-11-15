@@ -1,7 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin, requireMember, withMember } from "@/lib/auth";
+import { ACTIVE_TEAM_COOKIE, requireAdmin, requireMember, requireSession, withMember } from "@/lib/auth";
+import { cookies } from "next/headers";
 import { getAuth } from "@/lib/auth/server";
 import { redirect } from "next/navigation";
 import { deletePrivate } from "@/lib/blob";
@@ -113,6 +114,66 @@ export async function leaveTeamAction(): Promise<Result> {
   if (deleted && paths.length > 0) await deletePrivate(paths).catch((e) => console.error("[blob] delete", e));
   revalidatePath("/", "layout");
   redirect("/");
+}
+
+/**
+ * Fiók végleges törlése (GDPR). Ahol egyedül van, ott a csapat is törlődik; ahol ő az
+ * egyetlen admin, de vannak más tagok, előbb adminná kell tennie valaki mást.
+ */
+export async function deleteAccountAction(confirmEmail: string): Promise<Result> {
+  const ctx = await requireSession();
+  if (confirmEmail.trim().toLowerCase() !== ctx.profile.email.toLowerCase()) {
+    return { ok: false, error: "A megerősítéshez írd be pontosan az email címedet." };
+  }
+  const uid = ctx.userId;
+
+  const blocking = await withSystem((db) =>
+    db.query<{ name: string }>(
+      `select c.name from memberships m join companies c on c.id = m.company_id
+        where m.user_id = $1 and m.role = 'admin'
+          and exists (select 1 from memberships o where o.company_id = m.company_id and o.user_id <> $1)
+          and not exists (select 1 from memberships o where o.company_id = m.company_id and o.user_id <> $1 and o.role = 'admin')`,
+      [uid],
+    ),
+  );
+  if (blocking.length > 0) {
+    return {
+      ok: false,
+      error: `Te vagy az egyetlen adminisztrátor itt: ${blocking.map((b) => b.name).join(", ")}. Előbb tegyél adminná valaki mást, vagy lépj ki.`,
+    };
+  }
+
+  // A munkamenetet előbb zárjuk le (a sütiben gyorsítótárazott session se maradjon érvényes).
+  await getAuth().signOut().catch(() => undefined);
+
+  let paths: string[] = [];
+  try {
+    paths = await withSystem(async (db) => {
+      await db.query("begin");
+      try {
+        const solo = `select m.company_id from memberships m where m.user_id = $1
+                        and not exists (select 1 from memberships o where o.company_id = m.company_id and o.user_id <> $1)`;
+        const docs = await db.query<{ storage_path: string }>(
+          `select storage_path from medical_documents where user_id = $1 or company_id in (${solo})`,
+          [uid],
+        );
+        await db.query(`delete from companies where id in (${solo})`, [uid]);
+        // A profil, tagságok, beosztások, munkamenetek kaszkádolva törlődnek.
+        await db.query(`delete from better_auth."user" where id = $1`, [uid]);
+        await db.query("commit");
+        return docs.map((d) => d.storage_path);
+      } catch (error) {
+        await db.query("rollback").catch(() => undefined);
+        throw error;
+      }
+    });
+  } catch (error) {
+    console.error("[account] törlés", error);
+    return { ok: false, error: "Nem sikerült törölni a fiókot. Próbáld újra." };
+  }
+  if (paths.length > 0) await deletePrivate(paths).catch((e) => console.error("[blob] delete", e));
+  (await cookies()).delete(ACTIVE_TEAM_COOKIE);
+  redirect("/login?torolve=1");
 }
 
 // --- Munkaidő és ebédszünet ----------------------------------------------------

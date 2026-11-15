@@ -32,6 +32,7 @@ vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (name: string) => (jar().has(name) ? { name, value: jar().get(name)! } : undefined),
     set: (name: string, value: string) => void jar().set(name, value),
+    delete: (name: string) => void jar().delete(name),
   }),
   headers: async () => new Headers(),
 }));
@@ -57,6 +58,7 @@ vi.mock("@/lib/auth/server", () => ({
         : null,
     }),
     updateUser: async () => ({}),
+    signOut: async () => ({ data: null, error: null }),
     // Belépés: a mock a jelenlegi session felhasználóját adja vissza (mint a Better Auth válasza)
     signIn: {
       email: async () => ({
@@ -414,5 +416,23 @@ run("integráció (helyi Postgres)", () => {
     expect(await leaveTeamAction()).toMatchObject({ ok: false, error: expect.stringContaining("egyetlen adminisztrátor") });
     expect((await pool.query("select count(*)::int as n from memberships where user_id = $1", [ANNA])).rows[0].n).toBe(0);
     expect((await pool.query("select 1 from companies where name like 'Acme%'")).rowCount).toBe(1);
+  });
+
+  it("fiók törlése: egyetlen admin nem törölhet, egyedüli csapat vele törlődik", async () => {
+    const { deleteAccountAction } = await import("@/app/(dashboard)/settings/actions");
+    const { createCompanyAction } = await import("@/app/(auth)/actions");
+    // Dani: Acme egyetlen adminja, és van más tag (Béla) -> tiltva
+    as(DANI);
+    expect(await deleteAccountAction("dani@acme.hu")).toMatchObject({ ok: false, error: expect.stringContaining("egyetlen adminisztrátor") });
+    // Rossz megerősítő email
+    const FERI = "00000000-0000-0000-0000-0000000000f1";
+    await pool.query(`insert into better_auth."user" (id, email, name, "emailVerified") values ($1, 'f1@test.hu', 'Feri', true)`, [FERI]);
+    as(FERI);
+    await expectRedirect(createCompanyAction(null, fd({ name: "Feri csapata" })), "/");
+    expect(await deleteAccountAction("mas@cim.hu")).toMatchObject({ ok: false });
+    await expectRedirect(deleteAccountAction("F1@test.hu"), "/login?torolve=1");
+    expect((await pool.query("select 1 from better_auth.\"user\" where id = $1", [FERI])).rowCount).toBe(0);
+    expect((await pool.query("select 1 from profiles where id = $1", [FERI])).rowCount).toBe(0);
+    expect((await pool.query("select 1 from companies where name = 'Feri csapata'")).rowCount).toBe(0);
   });
 });

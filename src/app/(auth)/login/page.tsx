@@ -32,7 +32,7 @@ const FEATURES = [
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; error?: string }>;
+  searchParams: Promise<{ next?: string; error?: string; torolve?: string }>;
 }) {
   const params = await searchParams;
   const next = safeNext(params.next);
@@ -108,6 +108,7 @@ export default async function LoginPage({
                   defaultEmail={isInvite ? invite.email : undefined}
                   defaultMode={isInvite && !invite.hasAccount ? "signup" : "password"}
                   initialError={params.error === "link" ? "A belépő link érvénytelen vagy lejárt. Kérj újat!" : undefined}
+                  notice={params.torolve ? "A fiókodat töröltük. Köszönjük, hogy használtad a Kibentet." : undefined}
                 />
               </div>
             </div>

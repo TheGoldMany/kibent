@@ -29,12 +29,15 @@ export function LoginForms({
   initialError,
   defaultEmail,
   defaultMode = "password",
+  notice,
 }: {
   next: string;
   initialError?: string;
   /** Meghívónál előre kitöltött email cím. */
   defaultEmail?: string;
   defaultMode?: Mode;
+  /** Tájékoztató üzenet (pl. fióktörlés után). */
+  notice?: string;
 }) {
   const [mode, setMode] = useState<Mode>(defaultMode);
   const [signInState, signIn] = useActionState(signInAction, initialError ? { error: initialError } : null);
@@ -42,6 +45,7 @@ export function LoginForms({
   const [sendCodeState, sendCode] = useActionState(requestPasswordResetAction, null);
   return (
     <div className="space-y-6">
+      {notice && <FormMessage state={{ success: notice }} />}
       {mode !== "code" && (
         <div role="tablist" aria-label="Belépés vagy regisztráció" className="grid grid-cols-2 gap-1 rounded-full border-2 border-ink bg-lilac-soft p-1 text-sm">
           {TABS.map((t) => (

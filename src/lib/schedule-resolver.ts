@@ -141,12 +141,13 @@ export function bestOfficeDay(
     const dow = getDay(parseISODate(d));
     return dow >= 1 && dow <= 5;
   });
-  const upcoming = fromISO ? weekdays.filter((d) => d >= fromISO) : weekdays;
-  const pool = upcoming.length > 0 ? upcoming : weekdays;
+  // Elmúlt napra nincs értelme közös programot ajánlani.
+  const pool = fromISO ? weekdays.filter((d) => d >= fromISO) : weekdays;
   let best: { day: string; count: number } | null = null;
   for (const day of pool) {
     const count = countOffice(matrix, day);
-    if (count > 0 && (!best || count > best.count)) best = { day, count };
+    // Közös ebédhez legalább két ember kell.
+    if (count >= 2 && (!best || count > best.count)) best = { day, count };
   }
   return best;
 }

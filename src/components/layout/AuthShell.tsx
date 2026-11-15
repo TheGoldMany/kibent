@@ -1,7 +1,7 @@
 import { Logo } from "@/components/layout/Logo";
 import { SlimFooter } from "@/components/layout/SiteFooter";
 
-/** Középre igazított keret az onboardinghoz és a meghívó hibaoldalhoz. */
+/** Középre igazított keret a meghívó oldalhoz. */
 export function AuthShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col bg-cotton">

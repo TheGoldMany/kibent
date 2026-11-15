@@ -224,6 +224,11 @@ describe("csapatnap-tipp", () => {
   it("csak a mai és későbbi napokat nézi", () => {
     expect(bestOfficeDay(m, days, "2026-11-20")).toBeNull();
     expect(bestOfficeDay(m, days, "2026-11-17")).toEqual({ day: "2026-11-19", count: 3 });
+    expect(bestOfficeDay(m, days, "2026-11-22")).toBeNull(); // a hét elmúlt
+  });
+  it("egy főre nem ajánl közös napot", () => {
+    const solo = buildMatrix(["a"], days, [], [{ user_id: "a", mon: "office", tue: null, wed: null, thu: null, fri: null }]);
+    expect(bestOfficeDay(solo, days)).toBeNull();
   });
 });
 
@@ -251,5 +256,15 @@ describe("givenName", () => {
     expect(givenName("  Nagy  Béla Ádám ")).toBe("Ádám");
     expect(givenName("bela")).toBe("bela");
     expect(givenName("")).toBe("");
+  });
+});
+
+import { nextWorkdayISO } from "./dates";
+
+describe("nextWorkdayISO", () => {
+  it("hétköznap marad, hétvégén a következő hétfő", () => {
+    expect(nextWorkdayISO("2026-11-13")).toBe("2026-11-13"); // péntek
+    expect(nextWorkdayISO("2026-11-14")).toBe("2026-11-16"); // szombat
+    expect(nextWorkdayISO("2026-11-15")).toBe("2026-11-16"); // vasárnap
   });
 });

@@ -74,6 +74,13 @@ export function isWeekendISO(value: string): boolean {
 }
 
 /** Munkanapok (H–P) egy zárt intervallumban. */
+/** A megadott nap, vagy ha hétvége, az utána következő hétfő. */
+export function nextWorkdayISO(value: string): string {
+  const d = parseISODate(value);
+  while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
+  return toISODate(d);
+}
+
 export function workdaysBetween(startISO: string, endISO: string): string[] {
   const start = parseISODate(startISO);
   const end = parseISODate(endISO);

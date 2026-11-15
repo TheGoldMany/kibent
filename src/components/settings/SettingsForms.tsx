@@ -1,8 +1,9 @@
 "use client";
 
 import { useActionState, useState, useTransition } from "react";
-import { LogOut, MoreHorizontal, RefreshCw, ShieldCheck, UserMinus, UserCog } from "lucide-react";
+import { LogOut, MoreHorizontal, RefreshCw, Trash2, ShieldCheck, UserMinus, UserCog } from "lucide-react";
 import {
+  deleteAccountAction,
   leaveTeamAction,
   regenerateIcalTokenAction,
   removeMemberAction,
@@ -250,6 +251,48 @@ export function LeaveTeamButton({ teamName, deletesTeam }: { teamName: string; d
         <LogOut /> {deletesTeam ? "Csapat törlése" : "Kilépés a csapatból"}
       </Button>
       {error && <p className="rounded-xl border-2 border-ink bg-bubblegum px-3.5 py-2.5 text-sm font-medium">{error}</p>}
+    </div>
+  );
+}
+
+export function DeleteAccount({ email }: { email: string }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  if (!open) {
+    return (
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <Trash2 /> Fiók törlése
+      </Button>
+    );
+  }
+  return (
+    <div className="space-y-3 rounded-xl border-2 border-ink bg-bubblegum/40 p-4">
+      <p className="text-sm">
+        A fiókod, a beosztásaid és az orvosi igazolásaid végleg törlődnek. Ahol egyedül vagy, ott a csapat is. Ezt nem
+        lehet visszavonni. A megerősítéshez írd be az email címedet: <span className="font-semibold">{email}</span>
+      </p>
+      <Input value={value} onChange={(e) => setValue(e.target.value)} placeholder={email} autoComplete="off" aria-label="Email cím a megerősítéshez" />
+      {error && <p className="text-sm font-medium text-rose-700">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="destructive"
+          disabled={pending || value.trim().toLowerCase() !== email.toLowerCase()}
+          onClick={() =>
+            startTransition(async () => {
+              setError(null);
+              const res = await deleteAccountAction(value);
+              if (!res.ok) setError(res.error ?? "Hiba történt.");
+            })
+          }
+        >
+          {pending ? "Törlés…" : "Végleges törlés"}
+        </Button>
+        <Button variant="ghost" onClick={() => setOpen(false)}>
+          Mégse
+        </Button>
+      </div>
     </div>
   );
 }

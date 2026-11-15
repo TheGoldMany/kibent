@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarSync, Clock, LogOut, Settings2, MailPlus, Repeat, User, Users } from "lucide-react";
+import { CalendarSync, Clock, LogOut, Settings2, Trash2, MailPlus, Repeat, User, Users } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { RecurringPatternForm } from "@/components/calendar/RecurringPatternModal";
-import { CompanyForm, IcalLinks, LeaveTeamButton, MemberList, ProfileForm } from "@/components/settings/SettingsForms";
+import { CompanyForm, DeleteAccount, IcalLinks, LeaveTeamButton, MemberList, ProfileForm } from "@/components/settings/SettingsForms";
 import { cn } from "@/lib/utils";
 import { WorkHoursForm } from "@/components/settings/WorkHoursForm";
 import { InviteForm } from "@/components/invites/InviteForm";
@@ -92,6 +92,11 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       {tab === "profil" && (
         <Section icon={User} title="Profil" description="A neved így jelenik meg a kollégáid naptárában.">
           <ProfileForm fullName={ctx.profile.full_name} email={ctx.profile.email} />
+        </Section>
+      )}
+      {tab === "profil" && (
+        <Section icon={Trash2} title="Fiók törlése" description="Minden adatod végleg törlődik.">
+          <DeleteAccount email={ctx.profile.email} />
         </Section>
       )}
 
