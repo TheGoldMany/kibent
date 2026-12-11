@@ -382,5 +382,69 @@ select pg_temp.expect_eq((select count(*) from public.memberships where user_id 
 reset role;
 select pg_temp.expect_eq((select count(*) from public.profiles where id = '00000000-0000-0000-0000-00000000000a'), 1, 'a meglévő profil érintetlen');
 
+-- ---------------------------------------------------------------- 0007: céges domain, automatikus csatlakozás
+-- Állapot: Acme: D admin; A kilépett, B-t eltávolították. Other: C admin.
+insert into better_auth."user" (id, email, name, "emailVerified") values
+  ('00000000-0000-0000-0000-0000000000f1', 'fanni@acme.hu', 'Fehér Fanni', true),
+  ('00000000-0000-0000-0000-0000000000f2', 'gabi@acme.hu', 'Gál Gabi', false);
+insert into better_auth.account ("accountId", "providerId", "userId", password, "updatedAt")
+  values ('d', 'credential', '00000000-0000-0000-0000-00000000000d', 'x', now());
+set role kibent_app;
+set app.user_id = '00000000-0000-0000-0000-00000000000d';
+select set_config('app.company_id', (select acme_id::text from t_ctx), false);
+select pg_temp.expect_fail($$select public.set_company_security('gmail.com', false, false)$$, 'ingyenes levelező nem lehet céges domain');
+select pg_temp.expect_fail($$select public.set_company_security('other.hu', false, false)$$, 'csak a saját email domain adható meg');
+select pg_temp.expect_fail($$select public.set_company_security(null, true, false)$$, 'domain nélkül nincs „csak céges cím”');
+select public.set_company_security(' @ACME.hu ', false, true);
+select pg_temp.expect_eq((select count(*) from public.companies where email_domain = 'acme.hu' and require_2fa and not domain_only), 1, 'admin beállította a domaint és a kötelező 2FA-t');
+select pg_temp.expect_eq((select count(*) from public.my_auth_status() where has_password and email_verified and not two_factor), 1, 'saját auth-állapot olvasható');
+set app.user_id = '00000000-0000-0000-0000-00000000000c';
+select set_config('app.company_id', (select other_id::text from t_ctx), false);
+select pg_temp.expect_fail($$select public.set_company_security('acme.hu', false, false)$$, 'más cég domainjét nem foglalhatja le');
+
+-- Igazolt céges címmel belépő új felhasználó automatikusan tag lesz
+set app.user_id = '00000000-0000-0000-0000-0000000000f1';
+set app.company_id = '';
+select public.ensure_profile('fanni@acme.hu', 'Fehér Fanni');
+select pg_temp.expect_eq((select count(*) from (select public.join_by_domain() as c) j, t_ctx where j.c = t_ctx.acme_id), 1, 'igazolt céges cím: csatlakozott az Acme-hoz');
+select pg_temp.expect_eq((select count(*) from public.memberships where user_id = app.uid() and role = 'member'), 1, 'tagként csatlakozott');
+select pg_temp.expect_eq((select count(*) from (select public.join_by_domain() as c) j where j.c is null), 1, 'második hívás: nincs újabb csatlakozás');
+select set_config('app.company_id', (select acme_id::text from t_ctx), false);
+select pg_temp.expect_fail($$select public.set_company_security('acme.hu', true, true)$$, 'tag nem módosíthatja a biztonsági beállításokat');
+set app.user_id = '00000000-0000-0000-0000-0000000000f2';
+set app.company_id = '';
+select public.ensure_profile('gabi@acme.hu', 'Gál Gabi');
+select pg_temp.expect_eq((select count(*) from (select public.join_by_domain() as c) j where j.c is null), 1, 'igazolatlan cím nem csatlakozik');
+set app.user_id = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.expect_eq((select count(*) from (select public.join_by_domain() as c) j where j.c is null), 1, 'eltávolított tag nem lép vissza automatikusan');
+set app.user_id = '00000000-0000-0000-0000-00000000000a';
+select pg_temp.expect_eq((select count(*) from (select public.join_by_domain() as c) j where j.c is null), 1, 'kilépett tag nem lép vissza automatikusan');
+
+-- „Csak céges címmel”: meghívó és tagság is csak a domainre
+set app.user_id = '00000000-0000-0000-0000-00000000000d';
+select set_config('app.company_id', (select acme_id::text from t_ctx), false);
+select public.set_company_security('acme.hu', true, false);
+select pg_temp.expect_fail(
+  $$insert into public.company_invitations (company_id, email, invited_by) select acme_id, 'kulsos@gmail.com', app.uid() from t_ctx$$,
+  'csak céges címre küldhető meghívó');
+insert into public.company_invitations (company_id, email, invited_by) select acme_id, 'bela@acme.hu', app.uid() from t_ctx;
+select pg_temp.expect_eq((select count(*) from public.company_invitations where email = 'bela@acme.hu' and accepted_at is null), 1, 'céges címre mehet meghívó');
+reset role;
+select pg_temp.expect_fail(
+  $$insert into public.memberships (user_id, company_id, role) select '00000000-0000-0000-0000-00000000000c', acme_id, 'member' from t_ctx$$,
+  'más domainű felhasználó nem lehet tag');
+create temp table t_inv as select token from public.company_invitations where email = 'bela@acme.hu' and accepted_at is null;
+grant select on t_inv to kibent_app;
+set role kibent_app;
+set app.user_id = '00000000-0000-0000-0000-00000000000b';
+set app.company_id = '';
+select public.accept_invitation((select token from t_inv));
+reset role;
+select pg_temp.expect_eq((select count(*) from public.domain_join_optout where user_id = '00000000-0000-0000-0000-00000000000b'), 0, 'újrameghívás után törlődik a visszaléptetési tiltás');
+
+set role kibent_app;
+select pg_temp.expect_fail($$select count(*) from public.domain_join_optout$$, 'kibent_app nem látja a tiltólistát');
+reset role;
+
 reset role;
 \echo 'MINDEN RLS TESZT SIKERES'

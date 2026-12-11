@@ -14,6 +14,8 @@ Ingyenes, multi-tenant csapatnaptár KKV-knak és startupoknak: ki van bent az i
 - **Egyszerű regisztráció:** bárki regisztrálhat név + email + jelszó megadásával, és azonnal belép (nincs megerősítő levél). Elfelejtett jelszó esetén emailes kóddal állítható be új. Saját Better Auth, a felhasználók a Neon adatbázis `better_auth` sémájában.
 - **Több csapat:** belépés után egy üres felület fogad, ahol egy vagy több csapatot hozhatsz létre (te leszel az admin). A fejlécben lévő csapatváltóval válthatsz köztük; minden csapatnak saját naptára, rutinja és munkaideje van. Bármelyik csapatból ki lehet lépni (az utolsó tag kilépésével a csapat törlődik), és a fiók is törölhető a Beállítások → Profil fülön.
 - **Meghívás email címre:** az admin beírja a kollégák címét, mindenki személyes linket kap emailben. Akinek van fiókja, csak elfogadja; akinek nincs, a linkről regisztrál, és rögtön a csapatban van. Szerepkörök kezelése, tagok eltávolítása.
+- **Céges belépés:** belépés Google- vagy Microsoft-fiókkal; az admin megadhatja a céges email domaint (pl. `ceg.hu`), és aki igazolt ilyen címmel lép be, automatikusan a csapat tagja lesz. Kapcsolható: „csak céges címmel lehet tag” és „kötelező a kétlépcsős azonosítás”.
+- **Kétlépcsős azonosítás:** hitelesítő alkalmazással (TOTP, QR-kód) és 10 egyszer használható tartalékkóddal, a Biztonság oldalon (`/biztonsag`). Az email cím is itt igazolható.
 - **Munkaidő és ebédszünet:** mindenki maga állítja be napi bontásban; az ebédszünet hosszát az admin adja meg. A naptárban látszik, ki ebédel éppen.
 - **Élő iCal feed:** `/api/ical/{token}/calendar.ics?c={csapat}` (opcionálisan `&team=1`), Google, Apple és Outlook naptárral is működik.
 
@@ -64,6 +66,8 @@ cp .env.example .env.local
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob store tokenje |
 | `RESEND_API_KEY` | Resend API kulcs a meghívó és belépő kód emailekhez (Vercelen a **Production** környezetben is kell; nélküle a meghívó link kézzel másolható) |
 | `EMAIL_FROM` | feladó, pl. `Kibent <meghivo@kibent.hu>` (a domaint a Resendben hitelesíteni kell) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | opcionális: „Folytatás Google-fiókkal” (lásd `docs/ceges-belepes-beallitas.md`) |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID` | opcionális: „Folytatás Microsoft-fiókkal”; a tenant alapból `common` |
 | `NEXT_PUBLIC_SITE_URL` | az alkalmazás nyilvános URL-je (meghívó, naptár linkek, auth visszairányítás) |
 
 ### 4. Futtatás
@@ -96,7 +100,7 @@ npm run build
 
 Helyi PostgreSQL-lel:
 
-- **RLS és üzleti szabályok** (93 ellenőrzés: tenant-izoláció, több csapat és aktív csapat, meghívók, jóváhagyás, igazolások láthatósága, szerepkörök):
+- **RLS és üzleti szabályok** (111 ellenőrzés: tenant-izoláció, több csapat és aktív csapat, meghívók, jóváhagyás, igazolások láthatósága, szerepkörök, céges domain):
 
 ```bash
 npm run test:db
@@ -110,12 +114,13 @@ npm run test:integration
 
 ## Biztonsági modell röviden
 
-- A felhasználókat a saját **Better Auth** kezeli a `better_auth` sémában, amelyhez az alkalmazás korlátozott szerepköre nem fér hozzá. A `profiles` sor az első belépéskor jön létre. Mivel nincs email-megerősítés, az email cím önmagában semmilyen jogot nem ad: csapatba csak saját létrehozással vagy a meghívó linkjével lehet bekerülni (a link birtoklása a bizonyíték).
+- A felhasználókat a saját **Better Auth** kezeli a `better_auth` sémában, amelyhez az alkalmazás korlátozott szerepköre nem fér hozzá. A `profiles` sor az első belépéskor jön létre. Regisztrációkor nincs email-megerősítés, ezért egy igazolatlan email cím semmilyen jogot nem ad: csapatba saját létrehozással, a meghívó linkjével (a link birtoklása a bizonyíték), vagy **igazolt** céges email címmel a csapat domainje alapján lehet bekerülni (`join_by_domain`). Domaint csak az admin saját, igazolt címének domainjeként lehet megadni, ingyenes levelezőt nem; akit eltávolítottak vagy kilépett, azt a domain nem lépteti vissza.
+- Kétlépcsős azonosítás: a Better Auth `twoFactor` pluginja. A jelszavas belépés után a munkamenet csak a kód megadásával jön létre; az emailes kódos belépés végpontja le van tiltva, hogy ne lehessen megkerülni. Ha a csapat kötelezővé teszi, a jelszavas tagok 2FA nélkül csak a Biztonság oldalt érik el. A Google/Microsoft fiókkal belépőket a saját szolgáltatójuk védi.
 - A tagságokat a `memberships` tábla tárolja (felhasználó × csapat × szerepkör). Az aktív csapatot süti választja ki, de a szerver minden kérésnél ellenőrzi a tagságot, és az RLS is csak az aktív csapat adatait engedi (`app.company_id`).
 - A kódkérés és a belépés korlátozva van.
 - Minden felhasználói kérés **egy tranzakcióban** fut (`src/lib/db.ts → withUser`):
   `SET LOCAL ROLE kibent_app`, `set_config('app.user_id', …)` és `set_config('app.company_id', …)`. Így minden lekérdezésre érvényesek az RLS szabályok (`app.uid()`), akkor is, ha egy server actionből hiányozna egy szűrés.
-- A `kibent_app` szerepkör nem írhatja közvetlenül a tagságokat és az `ical_token` mezőt, és csapatot sem hozhat létre. Ezek csak `SECURITY DEFINER` RPC-ken keresztül módosulnak: `create_company`, `accept_invitation`, `set_member_role`, `remove_member`, `leave_team`.
+- A `kibent_app` szerepkör nem írhatja közvetlenül a tagságokat és az `ical_token` mezőt, és csapatot sem hozhat létre. Ezek csak `SECURITY DEFINER` RPC-ken keresztül módosulnak: `create_company`, `accept_invitation`, `set_member_role`, `remove_member`, `leave_team`, `set_company_security`, `join_by_domain`.
 - A `schedules_guard` trigger kikényszeríti, hogy egy tag szabadsága csak `pending` lehessen, és hogy az admin más sorában kizárólag a jóváhagyási státuszt módosíthassa (`reviewed_by` automatikusan kitöltődik).
 - Orvosi igazolás: a metaadatot (`medical_documents`) az RLS csak a feltöltőnek és a cég adminjainak mutatja. A fájl privát Vercel Blobban van (`{company_id}/{user_id}/{request_group_id}/…`), és aláírt URL csak RLS-ellenőrzés után készül, 60 másodpercre.
 - Az iCal feed tulajdonosi kapcsolattal fut (`withSystem`), de kizárólag a token gazdájának egy olyan csapatát kérdezi le, amelynek tagja, és megjegyzéseket nem tesz közzé. A token a Beállításokban újragenerálható.

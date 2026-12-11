@@ -7,6 +7,7 @@ import { Logo } from "@/components/layout/Logo";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { StatusPill } from "@/components/calendar/StatusPill";
 import { getSessionContext, safeNext } from "@/lib/auth";
+import { enabledSocialProviders } from "@/lib/auth/server";
 import { getInvitePreview, inviteTokenFromPath } from "@/lib/invitations";
 
 export const metadata: Metadata = { title: "Belépés" };
@@ -29,10 +30,21 @@ const FEATURES = [
   },
 ];
 
+/** A Google/Microsoft visszairányítás hibakódjai magyarul. */
+function loginError(error?: string, hiba?: string): string | undefined {
+  if (error === "link") return "A belépő link érvénytelen vagy lejárt. Kérj újat!";
+  if (error === "account_not_linked" || error === "account not linked") {
+    return "Ezzel a címmel már van jelszavas Kibent-fiókod. Lépj be a jelszavaddal, igazold az email címed a Biztonság oldalon, és utána a gyors belépés is működik.";
+  }
+  if (error === "access_denied") return "A belépést megszakítottad. Próbáld újra, vagy lépj be email címmel.";
+  if (error || hiba) return "A belépés a külső fiókkal nem sikerült. Próbáld újra, vagy lépj be email címmel.";
+  return undefined;
+}
+
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; error?: string; torolve?: string }>;
+  searchParams: Promise<{ next?: string; error?: string; hiba?: string; torolve?: string }>;
 }) {
   const params = await searchParams;
   const next = safeNext(params.next);
@@ -107,7 +119,8 @@ export default async function LoginPage({
                   next={next}
                   defaultEmail={isInvite ? invite.email : undefined}
                   defaultMode={isInvite && !invite.hasAccount ? "signup" : "password"}
-                  initialError={params.error === "link" ? "A belépő link érvénytelen vagy lejárt. Kérj újat!" : undefined}
+                  initialError={loginError(params.error, params.hiba)}
+                  socialProviders={enabledSocialProviders()}
                   notice={params.torolve ? "A fiókodat töröltük. Köszönjük, hogy használtad a Kibentet." : undefined}
                 />
               </div>

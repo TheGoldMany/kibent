@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarSync, Clock, LogOut, Settings2, Trash2, MailPlus, Repeat, User, Users } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CalendarSync, Clock, LockKeyhole, LogOut, Settings2, ShieldCheck, Trash2, MailPlus, Repeat, User, Users } from "lucide-react";
+import { CompanySecurityForm } from "@/components/security/CompanySecurityForm";
+import { Section } from "@/components/settings/Section";
 import { RecurringPatternForm } from "@/components/calendar/RecurringPatternModal";
 import { CompanyForm, DeleteAccount, IcalLinks, LeaveTeamButton, MemberList, ProfileForm } from "@/components/settings/SettingsForms";
 import { cn } from "@/lib/utils";
@@ -95,6 +96,22 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         </Section>
       )}
       {tab === "profil" && (
+        <Section icon={LockKeyhole} title="Biztonság" description="Email igazolás és kétlépcsős azonosítás.">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <ul className="space-y-1 text-[15px]">
+              <li>Email cím: <b>{ctx.auth.emailVerified ? "igazolva" : "nincs igazolva"}</b></li>
+              <li>Kétlépcsős azonosítás: <b>{ctx.auth.twoFactor ? "bekapcsolva" : "kikapcsolva"}</b></li>
+            </ul>
+            <Link
+              href="/biztonsag"
+              className="press inline-flex h-11 items-center rounded-full border-2 border-ink bg-white px-5 text-sm font-semibold shadow-brutal-xs"
+            >
+              Beállítás
+            </Link>
+          </div>
+        </Section>
+      )}
+      {tab === "profil" && (
         <Section icon={Trash2} title="Fiók törlése" description="Minden adatod végleg törlődik.">
           <DeleteAccount email={ctx.profile.email} />
         </Section>
@@ -181,6 +198,21 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
               <CompanyForm name={ctx.company.name} lunchMinutes={ctx.company.lunch_minutes} lunchEnabled={v2} />
             </Section>
           )}
+          {isAdmin && (
+            <Section
+              icon={ShieldCheck}
+              title="Céges belépés"
+              description="Automatikus csatlakozás céges email címmel, és a belépés szigorítása."
+            >
+              <CompanySecurityForm
+                emailDomain={ctx.company.email_domain}
+                domainOnly={ctx.company.domain_only}
+                require2fa={ctx.company.require_2fa}
+                ownDomain={ctx.profile.email.split("@")[1]?.toLowerCase() ?? ""}
+                ownEmailVerified={ctx.auth.emailVerified}
+              />
+            </Section>
+          )}
           <Section
             icon={LogOut}
             title="Kilépés"
@@ -195,30 +227,6 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         </>
       )}
     </div>
-  );
-}
-
-function Section({
-  icon: Icon,
-  title,
-  description,
-  children,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  title: string;
-  description: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Icon className="h-6 w-6" /> {title}
-        </CardTitle>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
   );
 }
 

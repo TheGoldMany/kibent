@@ -2,7 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { betterAuth } from "better-auth";
 import { nextCookies, toNextJsHandler } from "better-auth/next-js";
-import { emailOTP } from "better-auth/plugins";
+import { emailOTP, twoFactor } from "better-auth/plugins";
 import { PostgresDialect } from "kysely";
 import { createPool } from "@/lib/db";
 import { otpEmail, sendEmail } from "@/lib/email";
@@ -39,6 +39,36 @@ function trustedOrigins(): string[] {
   return [...origins];
 }
 
+export type SocialProvider = "google" | "microsoft";
+
+/** Azok a külső belépések, amelyekhez be vannak állítva a kulcsok (különben a gomb sem látszik). */
+export function enabledSocialProviders(): SocialProvider[] {
+  const list: SocialProvider[] = [];
+  if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) list.push("google");
+  if (process.env.MICROSOFT_CLIENT_ID && process.env.MICROSOFT_CLIENT_SECRET) list.push("microsoft");
+  return list;
+}
+
+function socialProviders() {
+  const providers: Record<string, unknown> = {};
+  if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+    providers.google = {
+      clientId: process.env.GOOGLE_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      prompt: "select_account",
+    };
+  }
+  if (process.env.MICROSOFT_CLIENT_ID && process.env.MICROSOFT_CLIENT_SECRET) {
+    providers.microsoft = {
+      clientId: process.env.MICROSOFT_CLIENT_ID,
+      clientSecret: process.env.MICROSOFT_CLIENT_SECRET,
+      tenantId: process.env.MICROSOFT_TENANT_ID || "common",
+      prompt: "select_account",
+    };
+  }
+  return providers;
+}
+
 function createAuth() {
   const secret = process.env.BETTER_AUTH_SECRET ?? process.env.NEON_AUTH_COOKIE_SECRET;
   if (!secret) throw new Error("Hiányzó környezeti változó: BETTER_AUTH_SECRET. Lásd: .env.example");
@@ -65,6 +95,13 @@ function createAuth() {
       maxPasswordLength: 128,
     },
     emailVerification: { sendOnSignUp: false },
+    socialProviders: socialProviders(),
+    account: {
+      // Azonos, a szolgáltató által igazolt email címnél a Google/Microsoft belépés a meglévő fiókhoz kapcsolódik.
+      accountLinking: { enabled: true, trustedProviders: ["google", "microsoft"] },
+    },
+    // A kódos (emailes) belépés megkerülné a kétlépcsős azonosítást, ezért ki van kapcsolva.
+    disabledPaths: ["/sign-in/email-otp"],
     session: {
       // A munkamenet adatai 5 percig sütiben gyorsítótárazva: nincs adatbázis-kör minden oldalon.
       cookieCache: { enabled: true, maxAge: 5 * 60 },
@@ -91,6 +128,12 @@ function createAuth() {
             throw new Error("email_not_sent");
           }
         },
+      }),
+      twoFactor({
+        issuer: "Kibent",
+        // Jelszó nélküli (csak Google/Microsoft) fióknál nem kér jelszót; jelszavas fióknál igen.
+        allowPasswordless: true,
+        backupCodeOptions: { amount: 10, length: 10 },
       }),
       nextCookies(), // mindig az utolsó plugin
     ],
@@ -141,6 +184,28 @@ const api = {
     async email(body: { email: string; password: string; name: string; callbackURL?: string }) {
       const h = await headers();
       return call(() => auth().api.signUpEmail({ body, headers: h }));
+    },
+  },
+  async signInSocial(body: { provider: SocialProvider; callbackURL: string; errorCallbackURL: string }) {
+    const h = await headers();
+    return call(() => auth().api.signInSocial({ body: { ...body, disableRedirect: true }, headers: h }));
+  },
+  twoFactor: {
+    async enable(body: { password?: string }) {
+      const h = await headers();
+      return call(() => auth().api.enableTwoFactor({ body, headers: h }));
+    },
+    async verifyTotp(body: { code: string; trustDevice?: boolean }) {
+      const h = await headers();
+      return call(() => auth().api.verifyTOTP({ body, headers: h }));
+    },
+    async verifyBackupCode(body: { code: string; trustDevice?: boolean }) {
+      const h = await headers();
+      return call(() => auth().api.verifyBackupCode({ body, headers: h }));
+    },
+    async disable(body: { password?: string }) {
+      const h = await headers();
+      return call(() => auth().api.disableTwoFactor({ body, headers: h }));
     },
   },
   async signOut() {

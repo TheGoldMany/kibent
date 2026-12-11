@@ -7,7 +7,8 @@ import { RecurringPatternModal } from "@/components/calendar/RecurringPatternMod
 import { LeaveRequestModal } from "@/components/calendar/LeaveRequestModal";
 import { EmptyWorkspace } from "@/components/teams/EmptyWorkspace";
 import { givenName } from "@/lib/utils";
-import { requireSession, withMember, type MemberContext } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import { requireSession, SECURITY_PATH, withMember, type MemberContext } from "@/lib/auth";
 import { hasV2Schema } from "@/lib/schema";
 import type { PatternDays, ScheduleLike } from "@/lib/schedule-resolver";
 import type { Role, WorkHours } from "@/lib/database.types";
@@ -23,7 +24,16 @@ export default async function DashboardPage({
   const params = await searchParams;
   const session = await requireSession();
   // Még nincs csapat: üres felület, ahol létrehozhat egyet.
-  if (!session.company) return <EmptyWorkspace firstName={givenName(session.profile.full_name)} email={session.profile.email} />;
+  if (!session.company) {
+    return (
+      <EmptyWorkspace
+        firstName={givenName(session.profile.full_name)}
+        email={session.profile.email}
+        emailVerified={session.auth.emailVerified}
+      />
+    );
+  }
+  if (session.needsTwoFactor) redirect(SECURITY_PATH);
   const ctx = session as MemberContext;
   const today = todayISO();
   const view: ViewMode = VIEW_MODES.includes(params.view as ViewMode) ? (params.view as ViewMode) : "week";

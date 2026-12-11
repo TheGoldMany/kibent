@@ -1,8 +1,9 @@
+import Link from "next/link";
 import { Mail, Users } from "lucide-react";
 import { CreateTeamForm } from "@/components/teams/CreateTeamForm";
 
 /** Kezdőfelület csapat nélkül: csapat létrehozása, vagy várakozás meghívóra. */
-export function EmptyWorkspace({ firstName, email }: { firstName: string; email: string }) {
+export function EmptyWorkspace({ firstName, email, emailVerified }: { firstName: string; email: string; emailVerified: boolean }) {
   return (
     <div className="mx-auto max-w-5xl space-y-10 py-4 sm:py-8">
       <div>
@@ -39,6 +40,15 @@ export function EmptyWorkspace({ firstName, email }: { firstName: string; email:
             Ha egy kolléga meghív a <span className="font-semibold">{email}</span> címre, a levélben kapott gombbal egy
             kattintással bekerülsz a csapatába.
           </p>
+          {!emailVerified && (
+            <p className="text-[15px] leading-relaxed">
+              Céges címmel regisztráltál?{" "}
+              <Link href="/biztonsag" className="font-semibold underline decoration-2 underline-offset-4">
+                Igazold az email címed
+              </Link>
+              , és ha a céged már használja a Kibentet, automatikusan bekerülsz.
+            </p>
+          )}
         </section>
       </div>
     </div>

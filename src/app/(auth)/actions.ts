@@ -2,10 +2,10 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { getAuth } from "@/lib/auth/server";
+import { enabledSocialProviders, getAuth, type SocialProvider } from "@/lib/auth/server";
 import { getSessionContext, safeNext } from "@/lib/auth";
 import { acceptInvitation, setActiveTeamCookie } from "@/lib/teams";
-import { inviteTokenFromPath } from "@/lib/invitations";
+import { afterAuth } from "@/lib/after-auth";
 import { dbErrorMessage, withUser } from "@/lib/db";
 import { z } from "zod";
 import { allowCodeEmail, RATE_LIMIT_MESSAGE } from "@/lib/rate-limit";
@@ -43,31 +43,13 @@ function authErrorHu(message: string | undefined): string {
   return message;
 }
 
-/**
- * Belépés/regisztráció utáni cél. Ha meghívó linkről jött, rögtön csatlakozik a csapathoz
- * (a frissen létrejött munkamenettel), és a csapat naptárába érkezik.
- */
-async function afterAuth(next: string, data: unknown): Promise<string> {
-  const token = inviteTokenFromPath(next);
-  const user = (data as { user?: { id?: string; email?: string; name?: string } } | null)?.user;
-  if (!token || !user?.id) return next;
-  const userId = user.id;
-  try {
-    // Az új munkamenet sütije ebben a kérésben még nem látszik, ezért a visszakapott felhasználóval dolgozunk.
-    await withUser(userId, (tx) => tx.query("select public.ensure_profile($1, $2)", [user.email ?? "", user.name ?? ""]));
-  } catch (e) {
-    console.error("[invite] ensure_profile", e);
-    return next;
-  }
-  const result = await acceptInvitation(userId, token);
-  return "error" in result ? next : "/";
-}
-
 /** Az auth űrlapok állapota: hibák/üzenetek + a kódos lépéshez szükséges email cím. */
 export type AuthState =
   | (FormState & {
       /** Erre a címre ment ki a jelszó-visszaállító kód. */
       codeSentTo?: string;
+      /** A jelszó rendben, most a kétlépcsős azonosítás kódja következik. */
+      twoFactor?: boolean;
       /** Hiba esetén a beírt értékek (a React 19 action után üríti az űrlapot). Jelszót soha. */
       values?: { email?: string; fullName?: string };
     })
@@ -90,6 +72,7 @@ export async function signInAction(_prev: AuthState, formData: FormData): Promis
   if (error) {
     return { error: authErrorHu(error.message), values };
   }
+  if (needsSecondFactor(data)) return { twoFactor: true };
 
   redirect(await afterAuth(safeNext(formData.get("next")), data));
 }
@@ -158,7 +141,56 @@ export async function resetPasswordAction(_prev: AuthState, formData: FormData):
 
   const { data, error } = await getAuth().signIn.email({ email: parsed.data.email, password });
   if (error) return { error: authErrorHu(error.message), codeSentTo: email };
+  if (needsSecondFactor(data)) return { twoFactor: true };
   redirect(await afterAuth(safeNext(formData.get("next")), data));
+}
+
+function needsSecondFactor(data: unknown): boolean {
+  return !!(data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect;
+}
+
+/** Belépés 2. lépés: a hitelesítő alkalmazás 6 jegyű kódja vagy egy tartalékkód. */
+export async function verifyTwoFactorAction(_prev: AuthState, formData: FormData): Promise<AuthState> {
+  const useBackup = formData.get("backup") === "1";
+  // A tartalékkód kötőjeles (pl. „abcde-12345”), azt csak a szóközöktől tisztítjuk.
+  const raw = String(formData.get("code") ?? "").replace(useBackup ? /\s/g : /[\s-]/g, "");
+  const trustDevice = formData.get("trust") === "on";
+  if (useBackup ? raw.length < 6 : !/^\d{6}$/.test(raw)) {
+    return { twoFactor: true, error: useBackup ? "Írd be az egyik tartalékkódot." : "A kód 6 számjegyből áll." };
+  }
+  const tf = getAuth().twoFactor;
+  const { data, error } = useBackup
+    ? await tf.verifyBackupCode({ code: raw, trustDevice })
+    : await tf.verifyTotp({ code: raw, trustDevice });
+  if (error) {
+    if (/cookie|expired|session/i.test(error.message)) {
+      return { error: "A belépés időkorlátja lejárt. Add meg újra a jelszavad." };
+    }
+    if (/locked|too many/i.test(error.message)) {
+      return { twoFactor: true, error: "Túl sok hibás kód. Várj 15 percet, és próbáld újra." };
+    }
+    return { twoFactor: true, error: useBackup ? "Ez a tartalékkód nem érvényes." : "Hibás kód. Nézd meg újra az alkalmazásban." };
+  }
+  redirect(await afterAuth(safeNext(formData.get("next")), data));
+}
+
+/** Belépés Google vagy Microsoft fiókkal: átirányítás a szolgáltatóhoz. */
+export async function socialSignInAction(formData: FormData) {
+  const provider = String(formData.get("provider") ?? "") as SocialProvider;
+  const next = safeNext(formData.get("next"));
+  if (!enabledSocialProviders().includes(provider)) redirect(`/login?hiba=provider`);
+  const q = `next=${encodeURIComponent(next)}`;
+  const { data, error } = await getAuth().signInSocial({
+    provider,
+    callbackURL: `${siteUrl()}/auth/kesz?${q}`,
+    errorCallbackURL: `${siteUrl()}/login?${q}`,
+  });
+  const url = (data as { url?: string } | null)?.url;
+  if (error || !url) {
+    console.error("[auth] külső belépés", error?.message);
+    redirect(`/login?${q}&hiba=social`);
+  }
+  redirect(url);
 }
 
 export async function signOutAction() {

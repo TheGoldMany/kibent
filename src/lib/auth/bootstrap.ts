@@ -3,6 +3,7 @@ import { withSystem } from "@/lib/db";
 import { AUTH_SCHEMA_SQL, AUTH_SCHEMA_VERSION } from "@/lib/auth/schema-sql";
 import { LEAVE_SCHEMA_SQL, LEAVE_SCHEMA_VERSION } from "@/lib/auth/leave-sql";
 import { TEAMS_SCHEMA_SQL, TEAMS_SCHEMA_VERSION } from "@/lib/auth/teams-sql";
+import { SECURITY_SCHEMA_SQL, SECURITY_SCHEMA_VERSION } from "@/lib/auth/security-sql";
 
 /**
  * Automatikus, idempotens sémalépések (sorrendben). Mindegyiket egy verziójelző
@@ -23,6 +24,11 @@ const STEPS = [
     version: LEAVE_SCHEMA_VERSION,
     check: "select obj_description(to_regprocedure('public.leave_team()'), 'pg_proc') as v",
     sql: LEAVE_SCHEMA_SQL,
+  },
+  {
+    version: SECURITY_SCHEMA_VERSION,
+    check: "select obj_description(to_regprocedure('public.join_by_domain()'), 'pg_proc') as v",
+    sql: SECURITY_SCHEMA_SQL,
   },
 ];
 

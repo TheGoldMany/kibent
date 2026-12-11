@@ -10,6 +10,21 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { Pool } from "pg";
 
+// Mindig jövőbeli dátumok (a lezárt, múltbeli távollét nem vonható vissza): egy legalább 3 hét múlva kezdődő hétfőtől.
+const BASE_MONDAY = (() => {
+  const d = new Date();
+  d.setUTCHours(12, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + 21);
+  while (d.getUTCDay() !== 1) d.setUTCDate(d.getUTCDate() + 1);
+  return d;
+})();
+/** A bázis-hétfőhöz képest `n` nappal későbbi nap (ISO). */
+const day = (n: number) => {
+  const d = new Date(BASE_MONDAY);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
 const DB = process.env.TEST_DATABASE_URL;
 const run = DB ? describe : describe.skip;
 
@@ -243,11 +258,11 @@ run("integráció (helyi Postgres)", () => {
     expect(await saveRecurringPatternAction(null, fd({ mon: "office", tue: "office" }))).toEqual({
       success: "Heti rutin elmentve.",
     });
-    expect(await setDayStatusAction("2026-11-16", "remote")).toEqual({ ok: true });
-    expect(await setDayStatusAction("2026-11-16", "office")).toEqual({ ok: true });
+    expect(await setDayStatusAction(day(0), "remote")).toEqual({ ok: true });
+    expect(await setDayStatusAction(day(0), "office")).toEqual({ ok: true });
     const { rows } = await pool.query("select date, status from schedules where user_id = $1", [BELA]);
     expect(rows).toEqual([{ date: expect.anything(), status: "office" }]);
-    expect(await setDayStatusAction("2026-11-16", null)).toEqual({ ok: true });
+    expect(await setDayStatusAction(day(0), null)).toEqual({ ok: true });
     expect((await pool.query("select 1 from schedules where user_id = $1", [BELA])).rowCount).toBe(0);
     expect(await setDayStatusAction("2026-02-30", "office")).toMatchObject({ ok: false });
   });
@@ -258,21 +273,21 @@ run("integráció (helyi Postgres)", () => {
     as(BELA);
     const res = await createLeaveRequestAction(
       null,
-      fd({ type: "vacation", startDate: "2026-12-18", endDate: "2026-12-22", note: "Karácsony" }),
+      fd({ type: "vacation", startDate: day(4), endDate: day(8), note: "Karácsony" }),
     );
     expect(res).toMatchObject({ success: expect.stringContaining("3 munkanap") });
     const { rows } = await pool.query(
       "select date::text, approval_status, request_group_id from schedules where user_id = $1 order by date",
       [BELA],
     );
-    expect(rows.map((r) => r.date)).toEqual(["2026-12-18", "2026-12-21", "2026-12-22"]); // hétvége kihagyva
+    expect(rows.map((r) => r.date)).toEqual([day(4), day(7), day(8)]); // hétvége kihagyva
     expect(new Set(rows.map((r) => r.approval_status))).toEqual(new Set(["pending"]));
     const groupId = rows[0].request_group_id as string;
 
     expect(
-      await createLeaveRequestAction(null, fd({ type: "vacation", startDate: "2026-12-22", endDate: "2026-12-23" })),
+      await createLeaveRequestAction(null, fd({ type: "vacation", startDate: day(8), endDate: day(9) })),
     ).toMatchObject({ error: expect.stringContaining("ütközik") });
-    expect(await setDayStatusAction("2026-12-21", "office")).toMatchObject({ ok: false });
+    expect(await setDayStatusAction(day(7), "office")).toMatchObject({ ok: false });
 
     // member nem bírálhat el
     await expectRedirect(reviewRequestAction(groupId, "approved"), "/");
@@ -294,7 +309,7 @@ run("integráció (helyi Postgres)", () => {
     const pdf = new File([new Uint8Array([37, 80, 68, 70])], "Orvosi igazolás.pdf", { type: "application/pdf" });
     const res = await createLeaveRequestAction(
       null,
-      fd({ type: "sick", startDate: "2026-11-23", endDate: "2026-11-24", file: pdf }),
+      fd({ type: "sick", startDate: day(14), endDate: day(15), file: pdf }),
     );
     expect(res).toMatchObject({ success: expect.stringContaining("Betegszabadság rögzítve") });
     const doc = (await pool.query("select id, storage_path, request_group_id from medical_documents")).rows[0];
@@ -311,7 +326,7 @@ run("integráció (helyi Postgres)", () => {
     as(BELA);
     const exe = new File(["x"], "virus.exe", { type: "application/x-msdownload" });
     expect(
-      await createLeaveRequestAction(null, fd({ type: "sick", startDate: "2026-11-25", endDate: "2026-11-25", file: exe })),
+      await createLeaveRequestAction(null, fd({ type: "sick", startDate: day(16), endDate: day(16), file: exe })),
     ).toMatchObject({ error: expect.stringContaining("PDF, JPG vagy PNG") });
 
     // visszavonás törli a fájlt is
@@ -325,14 +340,14 @@ run("integráció (helyi Postgres)", () => {
     const RequestsPage = (await import("@/app/(dashboard)/requests/page")).default;
     const SettingsPage = (await import("@/app/(dashboard)/settings/page")).default;
     as(DANI);
-    const dash = await DashboardPage({ searchParams: Promise.resolve({ view: "month", date: "2026-12-01" }) });
+    const dash = await DashboardPage({ searchParams: Promise.resolve({ view: "month", date: day(4) }) });
     // Adatvédelem: Béla szabadságának megjegyzése („Karácsony”) nem jut el egy másik taghoz
     const seen = new WeakSet();
     const payload = JSON.stringify(dash, (_k, v) => {
       if (typeof v === "object" && v !== null) { if (seen.has(v)) return undefined; seen.add(v); }
       return typeof v === "function" ? undefined : v;
     });
-    expect(payload).toContain("2026-12-18");
+    expect(payload).toContain(day(4));
     expect(payload).not.toContain("Karácsony");
     await expect(RequestsPage()).resolves.toBeTruthy();
     await expect(SettingsPage()).resolves.toBeTruthy();
@@ -434,5 +449,50 @@ run("integráció (helyi Postgres)", () => {
     expect((await pool.query("select 1 from better_auth.\"user\" where id = $1", [FERI])).rowCount).toBe(0);
     expect((await pool.query("select 1 from profiles where id = $1", [FERI])).rowCount).toBe(0);
     expect((await pool.query("select 1 from companies where name = 'Feri csapata'")).rowCount).toBe(0);
+  });
+  it("céges belépés: domain, automatikus csatlakozás, kötelező 2FA", async () => {
+    const FERI = "00000000-0000-0000-0000-0000000000f7";
+    const GIZI = "00000000-0000-0000-0000-0000000000f8";
+    const HUGO = "00000000-0000-0000-0000-0000000000f9";
+    Object.assign(SESSION_EMAILS, { [FERI]: "feri@ceg.hu", [GIZI]: "gizi@ceg.hu", [HUGO]: "hugo@ceg.hu" });
+    await pool.query(
+      `insert into better_auth."user" (id, email, name, "emailVerified") values
+        ($1, 'feri@ceg.hu', 'Fekete Feri', true), ($2, 'gizi@ceg.hu', 'Gál Gizi', true), ($3, 'hugo@ceg.hu', 'Hegedűs Hugó', false)`,
+      [FERI, GIZI, HUGO],
+    );
+    await pool.query(
+      `insert into better_auth.account ("accountId", "providerId", "userId", password, "updatedAt")
+       values ($1::text, 'credential', $1::uuid, 'x', now()), ($2::text, 'credential', $2::uuid, 'x', now())`,
+      [FERI, GIZI],
+    );
+    const { createCompanyAction } = await import("@/app/(auth)/actions");
+    const { updateCompanySecurityAction } = await import("@/app/(dashboard)/settings/actions");
+    const { getSessionContext } = await import("@/lib/auth");
+
+    as(FERI);
+    await expectRedirect(createCompanyAction(null, fd({ name: "Ceg Kft." })), "/");
+    expect(await updateCompanySecurityAction(null, fd({ domain: "gmail.com" }))).toMatchObject({ error: expect.stringContaining("Ingyenes") });
+    expect(await updateCompanySecurityAction(null, fd({ domain: "ceg.hu", require2fa: "on" }))).toMatchObject({
+      error: expect.stringContaining("Előbb kapcsold be magadnak"),
+    });
+    await pool.query(`update better_auth."user" set "twoFactorEnabled" = true where id = $1`, [FERI]);
+    expect(await updateCompanySecurityAction(null, fd({ domain: "@Ceg.hu", require2fa: "on" }))).toEqual({
+      success: "Biztonsági beállítások elmentve.",
+    });
+    expect((await getSessionContext())?.company).toMatchObject({ email_domain: "ceg.hu", require_2fa: true, domain_only: false });
+
+    // Igazolt céges cím: első belépéskor automatikusan tag; jelszavas, 2FA nélkül -> Biztonság oldal
+    as(GIZI);
+    const gizi = await getSessionContext();
+    expect(gizi?.teams.map((t) => t.name)).toEqual(["Ceg Kft."]);
+    expect(gizi?.needsTwoFactor).toBe(true);
+    const RequestsPage = (await import("@/app/(dashboard)/requests/page")).default;
+    await expectRedirect(RequestsPage(), "/biztonsag");
+    await pool.query(`update better_auth."user" set "twoFactorEnabled" = true where id = $1`, [GIZI]);
+    expect((await getSessionContext())?.needsTwoFactor).toBe(false);
+
+    // Igazolatlan cím: nem kerül be
+    as(HUGO);
+    expect((await getSessionContext())?.teams).toEqual([]);
   });
 });

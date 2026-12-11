@@ -12,6 +12,12 @@ export type Company = {
   /** Az ebédszünet hossza percben (cégszintű, admin állítja). */
   lunch_minutes: number;
   created_at: string;
+  /** Céges email domain (pl. "ceg.hu"): igazolt ilyen címmel automatikusan tag lesz. */
+  email_domain: string | null;
+  /** Csak a céges domainről lehet tag / kaphat meghívót. */
+  domain_only: boolean;
+  /** Jelszavas belépésnél kötelező a kétlépcsős azonosítás. */
+  require_2fa: boolean;
 };
 
 export type Profile = {

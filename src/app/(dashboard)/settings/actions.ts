@@ -70,6 +70,24 @@ export async function updateCompanyNameAction(_prev: FormState, formData: FormDa
   return { success: "Csapatnév elmentve." };
 }
 
+/** Céges domain, „csak céges címmel”, kötelező 2FA (csak admin). */
+export async function updateCompanySecurityAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const ctx = await requireAdmin();
+  const domain = String(formData.get("domain") ?? "").trim().replace(/^@/, "").toLowerCase();
+  const domainOnly = formData.get("domainOnly") === "on";
+  const require2fa = formData.get("require2fa") === "on";
+  if (domain && (domain.length > 253 || !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain))) {
+    return { error: "Érvénytelen domain. Így add meg: ceg.hu" };
+  }
+  if (require2fa && ctx.auth.hasPassword && !ctx.auth.twoFactor) {
+    return { error: "Előbb kapcsold be magadnak a kétlépcsős azonosítást (Biztonság oldal), utána teheted kötelezővé." };
+  }
+  const res = await run(ctx, "select public.set_company_security($1, $2, $3)", [domain || null, domainOnly, require2fa]);
+  if (!res.ok) return { error: res.error };
+  revalidatePath("/", "layout");
+  return { success: "Biztonsági beállítások elmentve." };
+}
+
 export async function setMemberRoleAction(userId: string, role: Role): Promise<Result> {
   const parsed = uuidSchema.safeParse(userId);
   if (!parsed.success || (role !== "admin" && role !== "member")) return { ok: false, error: "Érvénytelen adatok." };
