@@ -14,8 +14,9 @@ egyszerűen nem jelennek meg a belépő oldalon (semmi nem romlik el).
      tesztfelhasználók tudnak belépni.
 3. **Ügyfelek (Clients) → Ügyfél létrehozása**:
    - Alkalmazástípus: **Webes alkalmazás**, név: `Kibent`.
-   - Engedélyezett JavaScript-források: `https://kibent.hu`
-   - Engedélyezett átirányítási URI-k: `https://kibent.hu/api/auth/callback/google`
+   - Engedélyezett JavaScript-források: `https://kibent.hu` és `https://www.kibent.hu`
+   - Engedélyezett átirányítási URI-k (mindkettőt add hozzá):
+     `https://kibent.hu/api/auth/callback/google` és `https://www.kibent.hu/api/auth/callback/google`
    - **Létrehozás** → megkapod az **ügyfél-azonosítót** és az **ügyfél titkos kulcsát**.
 4. Vercel → kibent projekt → **Settings → Environment Variables** (Production):
    - `GOOGLE_CLIENT_ID` = ügyfél-azonosító
@@ -29,7 +30,8 @@ egyszerűen nem jelennek meg a belépő oldalon (semmi nem romlik el).
    - Név: `Kibent`.
    - Támogatott fióktípusok: **Bármely szervezeti címtárban lévő fiókok és személyes Microsoft-fiókok**.
    - Átirányítási URI: platform **Web**, cím: `https://kibent.hu/api/auth/callback/microsoft`
-   - **Regisztrálás**.
+   - **Regisztrálás**, majd a **Hitelesítés** (Authentication) oldalon add hozzá a másodikat is:
+     `https://www.kibent.hu/api/auth/callback/microsoft`
 3. Az áttekintő oldalról másold ki az **Alkalmazás (ügyfél) azonosítóját**.
 4. **Tanúsítványok és titkos kódok → Új titkos ügyfélkód** → lejárat: 24 hónap → **Hozzáadás**,
    majd másold ki az **Érték** oszlopot (csak most látszik).
