@@ -120,7 +120,7 @@ export function DayCell({
             </p>
           )}
           {isOwn && isLeave && (
-            <p className="mt-1 text-xs text-muted-foreground">Módosítás a Kérelmek oldalon.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Módosítás a Távollétek oldalon.</p>
           )}
         </TooltipContent>
       </Tooltip>

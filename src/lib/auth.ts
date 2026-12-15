@@ -22,6 +22,8 @@ export type SessionContext = {
   teams: TeamSummary[];
   /** Függő szabadságkérelmek száma az aktív csapatban (csak adminnak, egyébként 0). */
   pendingCount: number;
+  /** Olvasatlan (nem lezárt) ticketek száma az aktív csapatban. */
+  ticketCount: number;
   /** A fiók belépési állapota (email igazolás, 2FA, van-e jelszava). */
   auth: AuthStatus;
   /** Az aktív csapat kötelezővé tette a 2FA-t, de a felhasználó még nem állította be. */
@@ -66,7 +68,7 @@ export const getSessionContext = cache(async (): Promise<SessionContext | null> 
     const loadTeams = () =>
       tx.query<TeamSummary & Company>(
         `select c.id, c.name, c.invite_code, c.lunch_minutes, c.created_at,
-                c.email_domain, c.domain_only, c.require_2fa, m.role
+                c.email_domain, c.domain_only, c.require_2fa, c.feedback_enabled, c.feedback_slug, m.role
            from memberships m join companies c on c.id = m.company_id
           where m.user_id = $1
           order by m.created_at, c.name`,
@@ -89,19 +91,28 @@ export const getSessionContext = cache(async (): Promise<SessionContext | null> 
 
   const active = base.teams.find((t) => t.id === wanted) ?? base.teams[0] ?? null;
   let pendingCount = 0;
-  if (active?.role === "admin") {
-    pendingCount = await withUser(
+  let ticketCount = 0;
+  if (active) {
+    // Egy adatbázis-kör: függő távollétek (adminnak) és olvasatlan ticketek (RLS: csak a láthatók).
+    const counts = await withUser(
       userId,
-      async (tx) =>
-        (
-          await tx.one<{ n: number }>(
-            `select count(distinct coalesce(request_group_id::text, user_id::text))::int as n
-               from schedules where company_id = $1 and approval_status = 'pending'`,
-            [active.id],
-          )
-        )?.n ?? 0,
+      (tx) =>
+        tx.one<{ pending: number; tickets: number }>(
+          `select
+             case when $3 then (select count(distinct coalesce(request_group_id::text, user_id::text))::int
+                                  from schedules where company_id = $1 and approval_status = 'pending')
+                  else 0 end as pending,
+             (select count(*)::int from tickets t
+                left join ticket_reads r on r.ticket_id = t.id and r.user_id = $2
+               where t.company_id = $1 and t.status <> 'resolved'
+                 and t.last_activity_by is distinct from $2
+                 and (r.last_read_at is null or r.last_read_at < t.last_activity_at)) as tickets`,
+          [active.id, userId, active.role === "admin"],
+        ),
       active.id,
     );
+    pendingCount = counts?.pending ?? 0;
+    ticketCount = counts?.tickets ?? 0;
   }
 
   const company: Company | null = active
@@ -114,6 +125,8 @@ export const getSessionContext = cache(async (): Promise<SessionContext | null> 
         email_domain: active.email_domain,
         domain_only: active.domain_only,
         require_2fa: active.require_2fa,
+        feedback_enabled: active.feedback_enabled,
+        feedback_slug: active.feedback_slug,
       }
     : null;
   return {
@@ -122,6 +135,7 @@ export const getSessionContext = cache(async (): Promise<SessionContext | null> 
     company,
     teams: base.teams.map((t) => ({ id: t.id, name: t.name, role: t.role })),
     pendingCount,
+    ticketCount,
     auth: base.auth,
     needsTwoFactor: !!active?.require_2fa && base.auth.hasPassword && !base.auth.twoFactor,
   };

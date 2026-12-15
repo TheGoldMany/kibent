@@ -22,7 +22,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           <Logo compact />
           <TeamSwitcher teams={ctx.teams} activeId={ctx.company?.id ?? null} />
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
-            {hasTeam && <MainNav pendingCount={pendingCount} />}
+            {hasTeam && <MainNav pendingCount={pendingCount} ticketCount={hasTeam ? ctx.ticketCount : 0} />}
             {isAdmin && <InviteButton />}
             <UserMenu
               fullName={ctx.profile.full_name}

@@ -51,7 +51,7 @@ export async function setDayStatusAction(date: string, status: WorkStatus | null
   if (blocked) {
     return {
       ok: false,
-      error: "Erre a napra szabadság vagy betegszabadság van rögzítve. Előbb vond vissza a Kérelmek oldalon.",
+      error: "Erre a napra szabadság vagy betegszabadság van rögzítve. Előbb vond vissza a Távollétek oldalon.",
     };
   }
 

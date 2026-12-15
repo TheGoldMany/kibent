@@ -18,6 +18,10 @@ export type Company = {
   domain_only: boolean;
   /** Jelszavas belépésnél kötelező a kétlépcsős azonosítás. */
   require_2fa: boolean;
+  /** Külső (ügyfél) visszajelzés-beküldés bekapcsolva. */
+  feedback_enabled: boolean;
+  /** A nyilvános beküldő link kódja (/visszajelzes/<kód>). */
+  feedback_slug: string | null;
 };
 
 export type Profile = {

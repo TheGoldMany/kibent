@@ -14,3 +14,4 @@ done
 "${PSQL[@]}" -d "$DB" -f "$DIR/../migrations/0005_teams.sql"
 "${PSQL[@]}" -d "$DB" -f "$DIR/../migrations/0006_leave_team.sql"
 "${PSQL[@]}" -d "$DB" -f "$DIR/../migrations/0007_company_security.sql"
+"${PSQL[@]}" -d "$DB" -f "$DIR/../migrations/0008_tickets.sql"

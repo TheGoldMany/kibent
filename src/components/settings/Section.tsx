@@ -6,14 +6,16 @@ export function Section({
   title,
   description,
   children,
+  id,
 }: {
   icon: React.ComponentType<{ className?: string }>;
   title: string;
   description: string;
   children: React.ReactNode;
+  id?: string;
 }) {
   return (
-    <Card>
+    <Card id={id} className={id ? "scroll-mt-28" : undefined}>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Icon className="h-6 w-6" /> {title}

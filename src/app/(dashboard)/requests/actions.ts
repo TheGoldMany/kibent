@@ -124,7 +124,7 @@ export async function createLeaveRequestAction(_prev: FormState, formData: FormD
   }
   if (conflict) {
     return {
-      error: `Az időszak ütközik egy meglévő kérelmeddel (${conflict}). Előbb vond vissza azt a Kérelmek oldalon.`,
+      error: `Az időszak ütközik egy meglévő kérelmeddel (${conflict}). Előbb vond vissza azt a Távollétek oldalon.`,
     };
   }
 

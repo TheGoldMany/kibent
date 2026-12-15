@@ -4,6 +4,7 @@ import { AUTH_SCHEMA_SQL, AUTH_SCHEMA_VERSION } from "@/lib/auth/schema-sql";
 import { LEAVE_SCHEMA_SQL, LEAVE_SCHEMA_VERSION } from "@/lib/auth/leave-sql";
 import { TEAMS_SCHEMA_SQL, TEAMS_SCHEMA_VERSION } from "@/lib/auth/teams-sql";
 import { SECURITY_SCHEMA_SQL, SECURITY_SCHEMA_VERSION } from "@/lib/auth/security-sql";
+import { TICKETS_SCHEMA_SQL, TICKETS_SCHEMA_VERSION } from "@/lib/auth/tickets-sql";
 
 /**
  * Automatikus, idempotens sémalépések (sorrendben). Mindegyiket egy verziójelző
@@ -29,6 +30,11 @@ const STEPS = [
     version: SECURITY_SCHEMA_VERSION,
     check: "select obj_description(to_regprocedure('public.join_by_domain()'), 'pg_proc') as v",
     sql: SECURITY_SCHEMA_SQL,
+  },
+  {
+    version: TICKETS_SCHEMA_VERSION,
+    check: "select obj_description(to_regclass('public.tickets'), 'pg_class') as v",
+    sql: TICKETS_SCHEMA_SQL,
   },
 ];
 

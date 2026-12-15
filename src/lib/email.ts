@@ -207,3 +207,35 @@ export async function sendInvitationEmail(input: {
 }): Promise<EmailResult> {
   return sendEmail({ to: input.to, ...invitationEmail(input) });
 }
+
+// --- Ticketek --------------------------------------------------------------------
+export function ticketEmail(input: {
+  subject: string;
+  title: string;
+  /** Rövid, sima szöveges bevezető. */
+  lead: string;
+  /** Idézett üzenet (sima szöveg), ha van. */
+  quote?: string | null;
+  quoteAuthor?: string | null;
+  cta: { label: string; url: string };
+  footnote?: string;
+}): EmailContent {
+  const quoteText = input.quote ? input.quote.slice(0, 1500) + (input.quote.length > 1500 ? "…" : "") : null;
+  const quoteHtml = quoteText
+    ? `<div style="margin:18px 0 0;padding:14px 16px;border:2px solid ${C.ink};border-radius:14px;background:${C.lilac}">
+         ${input.quoteAuthor ? `<p style="margin:0 0 6px;font-weight:700">${escapeHtml(input.quoteAuthor)}</p>` : ""}
+         <p style="margin:0;white-space:pre-wrap">${escapeHtml(quoteText)}</p>
+       </div>`
+    : "";
+  return {
+    subject: input.subject,
+    html: emailLayout({
+      preheader: input.lead,
+      title: input.title,
+      bodyHtml: `<p style="margin:0">${escapeHtml(input.lead)}</p>${quoteHtml}`,
+      cta: input.cta,
+      footnoteHtml: `${input.footnote ? `${escapeHtml(input.footnote)}<br>` : ""}Ha a gomb nem működik: <a href="${escapeHtml(input.cta.url)}" style="color:${C.ink};word-break:break-all">${escapeHtml(input.cta.url)}</a>`,
+    }),
+    text: `${input.title}\n\n${input.lead}\n${quoteText ? `\n${input.quoteAuthor ? `${input.quoteAuthor}:\n` : ""}${quoteText}\n` : ""}\n${input.cta.label}: ${input.cta.url}${input.footnote ? `\n\n${input.footnote}` : ""}`,
+  };
+}

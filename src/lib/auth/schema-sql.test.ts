@@ -5,6 +5,7 @@ import { AUTH_SCHEMA_SQL, AUTH_SCHEMA_VERSION } from "./schema-sql";
 import { LEAVE_SCHEMA_SQL, LEAVE_SCHEMA_VERSION } from "./leave-sql";
 import { TEAMS_SCHEMA_SQL, TEAMS_SCHEMA_VERSION } from "./teams-sql";
 import { SECURITY_SCHEMA_SQL, SECURITY_SCHEMA_VERSION } from "./security-sql";
+import { TICKETS_SCHEMA_SQL, TICKETS_SCHEMA_VERSION } from "./tickets-sql";
 
 const read = (f: string) => fs.readFileSync(path.resolve(__dirname, "../../../db/migrations", f), "utf8");
 
@@ -24,5 +25,9 @@ describe("automatikus migrációk", () => {
   it("0007: a TS modul megegyezik a migrációs fájllal", () => {
     expect(SECURITY_SCHEMA_SQL).toBe(read("0007_company_security.sql"));
     expect(SECURITY_SCHEMA_SQL).toContain(`comment on function public.join_by_domain() is '${SECURITY_SCHEMA_VERSION}'`);
+  });
+  it("0008: a TS modul megegyezik a migrációs fájllal", () => {
+    expect(TICKETS_SCHEMA_SQL).toBe(read("0008_tickets.sql"));
+    expect(TICKETS_SCHEMA_SQL).toContain(`comment on table public.tickets is '${TICKETS_SCHEMA_VERSION}'`);
   });
 });

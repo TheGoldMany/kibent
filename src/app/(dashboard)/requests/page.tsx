@@ -11,7 +11,7 @@ import { requireMember, withMember } from "@/lib/auth";
 import { formatRangeHu, parseISODate, toISODate, todayISO } from "@/lib/dates";
 import { groupRequests, type LeaveRequestGroup, type RequestRow } from "@/lib/requests";
 
-export const metadata: Metadata = { title: "Kérelmek" };
+export const metadata: Metadata = { title: "Távollétek" };
 
 const HISTORY_DAYS = 90;
 
@@ -73,7 +73,7 @@ export default async function RequestsPage() {
     <div className="space-y-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-5xl font-bold leading-none sm:text-6xl">Kérelmek</h1>
+          <h1 className="font-display text-5xl font-bold leading-none sm:text-6xl">Távollétek</h1>
           <p className="mt-3 text-lg">
             {isAdmin ? "Szabadságkérelmek elbírálása és a csapat távollétei." : "Szabadságkérelmeid és betegszabadságaid."}
           </p>

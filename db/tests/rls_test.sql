@@ -446,5 +446,70 @@ set role kibent_app;
 select pg_temp.expect_fail($$select count(*) from public.domain_join_optout$$, 'kibent_app nem látja a tiltólistát');
 reset role;
 
+-- ---------------------------------------------------------------- 0008: ticketek
+-- Állapot: Acme: D admin, F (fanni) és B (bela) tag. Other: C admin.
+set role kibent_app;
+set app.user_id = '00000000-0000-0000-0000-0000000000f1';
+select set_config('app.company_id', (select acme_id::text from t_ctx), false);
+select public.create_ticket('Nem megy a nyomtató', 'A 2. emeleti nyomtató papírelakadást jelez.', 'bug');
+select pg_temp.expect_eq((select count(*) from public.tickets), 1, 'tag látja a saját ticketjét');
+select pg_temp.expect_eq((select number from public.tickets limit 1)::bigint, 1, 'sorszám 1-től');
+select pg_temp.expect_fail($$select public.create_ticket('x', 'y', 'bug')$$, 'túl rövid cím');
+select pg_temp.expect_fail($$insert into public.tickets (company_id, number, title, source) select acme_id, 99, 'Direkt', 'internal' from t_ctx$$, 'közvetlen beszúrás tiltott');
+select pg_temp.expect_fail($$select public.update_ticket((select id from public.tickets limit 1), 'resolved', 'normal', null)$$, 'beküldő tag nem állíthat állapotot');
+reset role;
+create temp table t_tk as select id from public.tickets where title = 'Nem megy a nyomtató';
+grant select on t_tk to kibent_app;
+set role kibent_app;
+
+set app.user_id = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.expect_eq((select count(*) from public.tickets), 0, 'más tag ticketjét nem látja');
+set app.user_id = '00000000-0000-0000-0000-00000000000c';
+select set_config('app.company_id', (select other_id::text from t_ctx), false);
+select pg_temp.expect_eq((select count(*) from public.tickets), 0, 'más csapat ticketjét nem látja');
+
+set app.user_id = '00000000-0000-0000-0000-00000000000d';
+select set_config('app.company_id', (select acme_id::text from t_ctx), false);
+select pg_temp.expect_eq((select count(*) from public.tickets), 1, 'admin látja a csapat ticketjét');
+select pg_temp.expect_fail($$select public.update_ticket((select id from t_tk), 'in_progress', 'normal', '00000000-0000-0000-0000-00000000000c')$$, 'felelős csak csapattag lehet');
+select public.update_ticket((select id from t_tk), 'in_progress', 'high', '00000000-0000-0000-0000-00000000000b');
+select public.add_ticket_message((select id from t_tk), 'Belső: hívjuk a szervizt.', true);
+
+set app.user_id = '00000000-0000-0000-0000-00000000000b';
+select pg_temp.expect_eq((select count(*) from public.tickets), 1, 'a felelős látja a ticketet');
+select pg_temp.expect_fail($$select public.update_ticket((select id from t_tk), 'waiting', 'low', '00000000-0000-0000-0000-00000000000b')$$, 'felelős nem módosíthat prioritást');
+select public.update_ticket((select id from t_tk), 'waiting', 'high', '00000000-0000-0000-0000-00000000000b');
+select pg_temp.expect_eq((select count(*) from public.ticket_messages where internal), 3, 'felelős látja a belső megjegyzéseket');
+
+set app.user_id = '00000000-0000-0000-0000-0000000000f1';
+select pg_temp.expect_eq((select count(*) from public.ticket_messages where internal), 0, 'beküldő nem látja a belső megjegyzést');
+select pg_temp.expect_eq((select count(*) from public.ticket_messages), 3, 'beküldő: leírás + 2 állapotváltás');
+select pg_temp.expect_fail($$select public.add_ticket_message((select id from t_tk), 'titok', true)$$, 'beküldő nem írhat belső megjegyzést');
+select public.add_ticket_message((select id from t_tk), 'Közben újra elakadt.', false);
+select pg_temp.expect_eq((select count(*) from public.tickets where status = 'in_progress'), 1, 'beküldő válasza újranyitja (válaszra vár -> folyamatban)');
+select pg_temp.expect_eq((select count(*) from public.ticket_reads), 1, 'csak a saját olvasási jelét látja');
+
+-- Külső beküldés
+set app.user_id = '00000000-0000-0000-0000-0000000000f1';
+select pg_temp.expect_fail($$select public.set_feedback_settings(true, false)$$, 'tag nem kapcsolhatja be a külső beküldést');
+set app.user_id = '00000000-0000-0000-0000-00000000000d';
+create temp table t_slug (slug text);
+reset role;
+grant insert, select on t_slug to kibent_app;
+set role kibent_app;
+insert into t_slug select public.set_feedback_settings(true, false);
+select pg_temp.expect_fail($$select * from public.submit_external_ticket((select slug from t_slug), 'Ügyfél', 'u@pelda.hu', 'idea', 'Ötlet', 'Szöveg')$$, 'kibent_app nem hívhatja a külső beküldést');
+reset role;
+select pg_temp.expect_fail($$select * from public.submit_external_ticket('nincs-ilyen', 'Ügyfél', 'u@pelda.hu', 'idea', 'Ötlet', 'Szöveg')$$, 'ismeretlen link elutasítva');
+create temp table t_ext as select * from public.submit_external_ticket((select slug from t_slug), 'Ügyfél Ödön', 'Odon@Pelda.hu', 'idea', 'Sötét mód', 'Legyen sötét mód.');
+select pg_temp.expect_eq((select ticket_number from t_ext)::bigint, 2, 'külső ticket a következő sorszámot kapja');
+select pg_temp.expect_eq((select count(*) from public.tickets where requester_email = 'odon@pelda.hu' and source = 'external'), 1, 'külső ticket kisbetűs címmel');
+update public.tickets set status = 'resolved', resolved_at = now() where id = (select ticket_id from t_ext);
+select public.add_external_message((select token from t_ext), 'Még mindig nincs sötét mód.');
+select pg_temp.expect_eq((select count(*) from public.tickets where id = (select ticket_id from t_ext) and status = 'in_progress' and resolved_at is null), 1, 'ügyfél válasza újranyitja');
+select pg_temp.expect_fail($$select public.add_external_message(gen_random_uuid(), 'x')$$, 'érvénytelen ügyfél-link');
+update public.companies set feedback_enabled = false where id = (select acme_id from t_ctx);
+select pg_temp.expect_fail($$select * from public.submit_external_ticket((select slug from t_slug), 'X', 'x@pelda.hu', 'idea', 'Ötlet', 'Szöveg')$$, 'kikapcsolt beküldés elutasítva');
+
 reset role;
 \echo 'MINDEN RLS TESZT SIKERES'

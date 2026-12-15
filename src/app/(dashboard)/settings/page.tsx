@@ -1,78 +1,58 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarSync, Clock, LockKeyhole, LogOut, Settings2, ShieldCheck, Trash2, MailPlus, Repeat, User, Users } from "lucide-react";
-import { CompanySecurityForm } from "@/components/security/CompanySecurityForm";
+import { redirect } from "next/navigation";
+import { CalendarSync, Clock, LockKeyhole, Trash2, Repeat, User } from "lucide-react";
 import { Section } from "@/components/settings/Section";
 import { RecurringPatternForm } from "@/components/calendar/RecurringPatternModal";
-import { CompanyForm, DeleteAccount, IcalLinks, LeaveTeamButton, MemberList, ProfileForm } from "@/components/settings/SettingsForms";
+import { DeleteAccount, IcalLinks, ProfileForm } from "@/components/settings/SettingsForms";
 import { cn } from "@/lib/utils";
 import { WorkHoursForm } from "@/components/settings/WorkHoursForm";
-import { InviteForm } from "@/components/invites/InviteForm";
-import { InvitationList } from "@/components/invites/InvitationList";
 import { requireMember, withMember } from "@/lib/auth";
 import { hasV2Schema, SCHEMA_PENDING_MESSAGE } from "@/lib/schema";
-import type { CompanyInvitation, Role, WorkHours } from "@/lib/database.types";
+import type { WorkHours } from "@/lib/database.types";
 import type { PatternDays } from "@/lib/schedule-resolver";
 import { siteUrl } from "@/lib/utils";
 
-export const metadata: Metadata = { title: "Beállítások" };
+export const metadata: Metadata = { title: "Saját beállítások" };
 
 const TABS = [
   { id: "profil", label: "Profil", icon: User },
   { id: "beosztas", label: "Beosztás", icon: Repeat },
   { id: "naptar", label: "Naptár szinkron", icon: CalendarSync },
-  { id: "csapat", label: "Csapat", icon: Users },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
 export default async function SettingsPage({ searchParams }: { searchParams?: Promise<{ tab?: string }> } = {}) {
   const params = (await searchParams) ?? {};
+  // A csapatkezelés saját oldalra költözött.
+  if (params.tab === "csapat") redirect("/csapat");
   const tab: TabId = TABS.some((t) => t.id === params.tab) ? (params.tab as TabId) : "profil";
   const ctx = await requireMember();
-  const isAdmin = ctx.profile.role === "admin";
   const v2 = await hasV2Schema();
   // Egyetlen adatbázis-kör
   const data = await withMember(ctx, (tx) =>
-    tx.one<{
-      pattern: PatternDays | null;
-      members: { id: string; full_name: string; email: string; role: Role }[];
-      work_hours: WorkHours[];
-      invitations: CompanyInvitation[];
-    }>(
+    tx.one<{ pattern: PatternDays | null; work_hours: WorkHours[] }>(
       `select
          (select json_build_object('mon', mon, 'tue', tue, 'wed', wed, 'thu', thu, 'fri', fri)
             from recurring_patterns where user_id = $1 and company_id = $2) as pattern,
-         coalesce((select json_agg(json_build_object('id', p.id, 'full_name', p.full_name, 'email', p.email, 'role', m.role))
-                     from memberships m join profiles p on p.id = m.user_id where m.company_id = $2), '[]') as members,
          ${
            v2
              ? `coalesce((select json_agg(json_build_object('user_id', user_id, 'weekday', weekday, 'start_time', start_time,
                                                      'end_time', end_time, 'lunch_start', lunch_start) order by weekday)
-                     from work_hours where user_id = $1 and company_id = $2), '[]') as work_hours,
-         -- RLS: csak admin látja (member esetén üres)
-         coalesce((select json_agg(json_build_object('id', id, 'email', email, 'token', token, 'created_at', created_at,
-                                                     'expires_at', expires_at, 'accepted_at', accepted_at)
-                                   order by created_at desc)
-                     from company_invitations where $3 and company_id = $2 and accepted_at is null), '[]') as invitations`
-             : `'[]'::json as work_hours, '[]'::json as invitations`
+                     from work_hours where user_id = $1 and company_id = $2), '[]') as work_hours`
+             : `'[]'::json as work_hours`
          }`,
-      [ctx.userId, ctx.company.id, isAdmin],
+      [ctx.userId, ctx.company.id],
     ),
   );
   const pattern = data?.pattern ?? null;
   const workHours = data?.work_hours ?? [];
-  const invitations = data?.invitations ?? [];
-  const rawMembers = data?.members ?? [];
-
-  const base = siteUrl();
-  const icalUrl = `${base}/api/ical/${ctx.profile.ical_token}/calendar.ics?c=${ctx.company.id}`;
-  const collator = new Intl.Collator("hu");
-  const members = [...rawMembers].sort((a, b) => collator.compare(a.full_name, b.full_name));
+  const icalUrl = `${siteUrl()}/api/ical/${ctx.profile.ical_token}/calendar.ics?c=${ctx.company.id}`;
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       <div>
-        <h1 className="font-display text-5xl font-bold leading-none sm:text-6xl">Beállítások</h1>
+        <h1 className="font-display text-5xl font-bold leading-none sm:text-6xl">Saját beállítások</h1>
         <nav aria-label="Beállítások" className="-mx-3 mt-6 flex gap-2 overflow-x-auto px-3 pb-2 sm:mx-0 sm:flex-wrap sm:px-0">
           {TABS.map(({ id, label, icon: Icon }) => (
             <Link
@@ -167,65 +147,6 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         </Section>
       )}
 
-      {tab === "csapat" && (
-        <>
-          {isAdmin && (
-            <Section icon={MailPlus} title="Meghívás" description="Írd be a kollégáid email címét, a többit elintézzük.">
-              {v2 ? (
-                <div className="space-y-8">
-                  <InviteForm />
-                  {invitations.length > 0 && (
-                    <div className="space-y-3">
-                      <h3 className="font-display text-xl font-semibold italic">Még nem fogadták el</h3>
-                      <InvitationList invitations={invitations} baseUrl={base} />
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <Pending />
-              )}
-            </Section>
-          )}
-          <Section
-            icon={Users}
-            title={`Tagok (${members.length})`}
-            description={isAdmin ? "A három pont alatt adhatsz admin jogot, vagy távolíthatsz el valakit." : `A(z) ${ctx.company.name} csapat tagjai.`}
-          >
-            <MemberList members={members} currentUserId={ctx.userId} canManage={isAdmin} />
-          </Section>
-          {isAdmin && (
-            <Section icon={Settings2} title="Csapat adatai" description="A csapat neve és az ebédszünet hossza.">
-              <CompanyForm name={ctx.company.name} lunchMinutes={ctx.company.lunch_minutes} lunchEnabled={v2} />
-            </Section>
-          )}
-          {isAdmin && (
-            <Section
-              icon={ShieldCheck}
-              title="Céges belépés"
-              description="Automatikus csatlakozás céges email címmel, és a belépés szigorítása."
-            >
-              <CompanySecurityForm
-                emailDomain={ctx.company.email_domain}
-                domainOnly={ctx.company.domain_only}
-                require2fa={ctx.company.require_2fa}
-                ownDomain={ctx.profile.email.split("@")[1]?.toLowerCase() ?? ""}
-                ownEmailVerified={ctx.auth.emailVerified}
-              />
-            </Section>
-          )}
-          <Section
-            icon={LogOut}
-            title="Kilépés"
-            description={
-              members.length === 1
-                ? "Te vagy az egyetlen tag: ha kilépsz, a csapat és minden adata végleg törlődik."
-                : "Kilépés után nem látod a csapat naptárát, és a beosztásod törlődik innen."
-            }
-          >
-            <LeaveTeamButton teamName={ctx.company.name} deletesTeam={members.length === 1} />
-          </Section>
-        </>
-      )}
     </div>
   );
 }

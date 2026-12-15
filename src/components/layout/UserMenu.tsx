@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { LockKeyhole, LogOut, Settings, ShieldCheck } from "lucide-react";
+import { CalendarSync, LockKeyhole, LogOut, ShieldCheck, UserRound } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,17 +50,25 @@ export function UserMenu({
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {hasTeam && (
-          <DropdownMenuItem asChild>
-            <Link href="/settings">
-              <Settings /> Beállítások
-            </Link>
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem asChild>
+              <Link href="/settings">
+                <UserRound /> Profil és beosztás
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/settings?tab=naptar">
+                <CalendarSync /> Naptár szinkron
+              </Link>
+            </DropdownMenuItem>
+          </>
         )}
         <DropdownMenuItem asChild>
           <Link href="/biztonsag">
             <LockKeyhole /> Biztonság
           </Link>
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void signOutAction()}>
           <LogOut /> Kijelentkezés
         </DropdownMenuItem>

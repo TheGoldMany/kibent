@@ -12,10 +12,13 @@ Ingyenes, multi-tenant csapatnaptár KKV-knak és startupoknak: ki van bent az i
 - **Szabadság:** időszak kiválasztása (a hétvégéket kihagyja), adminisztrátori jóváhagyás egy kattintással, „Függőben” jelzés a naptárban.
 - **Betegszabadság:** nincs jóváhagyás; az orvosi igazolás (PDF/JPG/PNG, max. 10 MB) privát Vercel Blob tárolóba kerül, és **csak a feltöltő meg az adminok** láthatják, 60 másodpercig érvényes aláírt URL-lel.
 - **Egyszerű regisztráció:** bárki regisztrálhat név + email + jelszó megadásával, és azonnal belép (nincs megerősítő levél). Elfelejtett jelszó esetén emailes kóddal állítható be új. Saját Better Auth, a felhasználók a Neon adatbázis `better_auth` sémájában.
-- **Több csapat:** belépés után egy üres felület fogad, ahol egy vagy több csapatot hozhatsz létre (te leszel az admin). A fejlécben lévő csapatváltóval válthatsz köztük; minden csapatnak saját naptára, rutinja és munkaideje van. Bármelyik csapatból ki lehet lépni (az utolsó tag kilépésével a csapat törlődik), és a fiók is törölhető a Beállítások → Profil fülön.
+- **Több csapat:** belépés után egy üres felület fogad, ahol egy vagy több csapatot hozhatsz létre (te leszel az admin). A fejlécben lévő csapatváltóval válthatsz köztük; minden csapatnak saját naptára, rutinja és munkaideje van. Bármelyik csapatból ki lehet lépni (az utolsó tag kilépésével a csapat törlődik), és a fiók is törölhető a profilmenü → Profil és beosztás oldalon.
 - **Meghívás email címre:** az admin beírja a kollégák címét, mindenki személyes linket kap emailben. Akinek van fiókja, csak elfogadja; akinek nincs, a linkről regisztrál, és rögtön a csapatban van. Szerepkörök kezelése, tagok eltávolítása.
 - **Céges belépés:** belépés Google- vagy Microsoft-fiókkal; az admin megadhatja a céges email domaint (pl. `ceg.hu`), és aki igazolt ilyen címmel lép be, automatikusan a csapat tagja lesz. Kapcsolható: „csak céges címmel lehet tag” és „kötelező a kétlépcsős azonosítás”.
 - **Kétlépcsős azonosítás:** hitelesítő alkalmazással (TOTP, QR-kód) és 10 egyszer használható tartalékkóddal, a Biztonság oldalon (`/biztonsag`). Az email cím is itt igazolható.
+- **Ticketek:** belső kérések, hibajelzések, ötletek és kérdések egy helyen (`/tickets`). Mezők: típus, prioritás, felelős, állapot (Új → Folyamatban → Válaszra vár → Megoldva), beszélgetés és csak az admin/felelős által látható belső megjegyzés. Az admin mindent lát, a tag a saját és a rá osztott ticketeket. Emailes értesítés kiosztáskor, válaszkor és állapotváltáskor; olvasatlan-számláló a menüben.
+- **Ügyfél-visszajelzés:** a Csapat oldalon bekapcsolható nyilvános, beágyazható űrlap (`/visszajelzes/{kód}`, `?beagyazott=1`). Belépés nélkül küldhető; az ügyfél emailben kap egy privát linket (`/jegy/{token}`), ahol látja a csapat válaszait és válaszolhat. Csapdamező és IP-alapú korlátozás véd a spam ellen.
+- **Menü:** Naptár · Távollétek · Ticketek · Csapat (mobilon alsó fülsáv), a profilikon alatt Profil és beosztás, Naptár szinkron, Biztonság, Kijelentkezés.
 - **Munkaidő és ebédszünet:** mindenki maga állítja be napi bontásban; az ebédszünet hosszát az admin adja meg. A naptárban látszik, ki ebédel éppen.
 - **Élő iCal feed:** `/api/ical/{token}/calendar.ics?c={csapat}` (opcionálisan `&team=1`), Google, Apple és Outlook naptárral is működik.
 
@@ -100,7 +103,7 @@ npm run build
 
 Helyi PostgreSQL-lel:
 
-- **RLS és üzleti szabályok** (111 ellenőrzés: tenant-izoláció, több csapat és aktív csapat, meghívók, jóváhagyás, igazolások láthatósága, szerepkörök, céges domain):
+- **RLS és üzleti szabályok** (136 ellenőrzés: tenant-izoláció, több csapat és aktív csapat, meghívók, jóváhagyás, igazolások láthatósága, szerepkörök, céges domain, ticketek láthatósága és belső megjegyzések):
 
 ```bash
 npm run test:db
@@ -120,7 +123,8 @@ npm run test:integration
 - A kódkérés és a belépés korlátozva van.
 - Minden felhasználói kérés **egy tranzakcióban** fut (`src/lib/db.ts → withUser`):
   `SET LOCAL ROLE kibent_app`, `set_config('app.user_id', …)` és `set_config('app.company_id', …)`. Így minden lekérdezésre érvényesek az RLS szabályok (`app.uid()`), akkor is, ha egy server actionből hiányozna egy szűrés.
-- A `kibent_app` szerepkör nem írhatja közvetlenül a tagságokat és az `ical_token` mezőt, és csapatot sem hozhat létre. Ezek csak `SECURITY DEFINER` RPC-ken keresztül módosulnak: `create_company`, `accept_invitation`, `set_member_role`, `remove_member`, `leave_team`, `set_company_security`, `join_by_domain`.
+- A `kibent_app` szerepkör nem írhatja közvetlenül a tagságokat és az `ical_token` mezőt, és csapatot sem hozhat létre. Ezek csak `SECURITY DEFINER` RPC-ken keresztül módosulnak: `create_company`, `accept_invitation`, `set_member_role`, `remove_member`, `leave_team`, `set_company_security`, `join_by_domain`, `create_ticket`, `update_ticket`, `add_ticket_message`, `mark_ticket_read`, `set_feedback_settings`.
+- Ticketek: az RLS a ticketet csak az adminnak, a beküldőnek és a felelősnek mutatja (`ticket_visible`), a belső megjegyzést csak az adminnak és a felelősnek. A nyilvános űrlap és az ügyfél válasza tulajdonosi kapcsolattal, kizárólag a `submit_external_ticket` és `add_external_message` függvényeken át ír; az ügyfél link egy kitalálhatatlan UUID token, és az ügyfél nézete sosem tartalmaz belső megjegyzést.
 - A `schedules_guard` trigger kikényszeríti, hogy egy tag szabadsága csak `pending` lehessen, és hogy az admin más sorában kizárólag a jóváhagyási státuszt módosíthassa (`reviewed_by` automatikusan kitöltődik).
 - Orvosi igazolás: a metaadatot (`medical_documents`) az RLS csak a feltöltőnek és a cég adminjainak mutatja. A fájl privát Vercel Blobban van (`{company_id}/{user_id}/{request_group_id}/…`), és aláírt URL csak RLS-ellenőrzés után készül, 60 másodpercre.
 - Az iCal feed tulajdonosi kapcsolattal fut (`withSystem`), de kizárólag a token gazdájának egy olyan csapatát kérdezi le, amelynek tagja, és megjegyzéseket nem tesz közzé. A token a Beállításokban újragenerálható.

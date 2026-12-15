@@ -52,6 +52,27 @@ vi.mock("next/headers", () => ({
   headers: async () => new Headers(),
 }));
 vi.mock("server-only", () => ({}));
+// after(): a válasz utáni munka – tesztben összegyűjtjük, és kézzel futtatjuk le.
+const afterQueue: (() => Promise<unknown> | unknown)[] = [];
+vi.mock("next/server", async (orig) => ({
+  ...(await orig<typeof import("next/server")>()),
+  after: (fn: () => Promise<unknown> | unknown) => void afterQueue.push(fn),
+}));
+const flushAfter = async () => {
+  while (afterQueue.length) await afterQueue.shift()!();
+};
+// Kimenő levelek: rögzítjük (a küldés maga a valódi kód – kulcs nélkül „not_configured”).
+const mails: { to: string; subject: string; text: string }[] = [];
+vi.mock("@/lib/email", async (orig) => {
+  const real = await orig<typeof import("@/lib/email")>();
+  return {
+    ...real,
+    sendEmail: async (m: { to: string; subject: string; html: string; text: string }) => {
+      mails.push(m);
+      return real.sendEmail(m);
+    },
+  };
+});
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
@@ -494,5 +515,292 @@ run("integráció (helyi Postgres)", () => {
     // Igazolatlan cím: nem kerül be
     as(HUGO);
     expect((await getSessionContext())?.teams).toEqual([]);
+  });
+
+  it("ticketek: belső beküldés, láthatóság, belső megjegyzés, számláló, ügyfél-visszajelzés", async () => {
+    const IDA = "00000000-0000-0000-0000-0000000000c1"; // admin
+    const JANI = "00000000-0000-0000-0000-0000000000c2"; // tag
+    const KATA = "00000000-0000-0000-0000-0000000000c3"; // tag
+    Object.assign(SESSION_EMAILS, {
+      [IDA]: "ida@tkt.hu",
+      [JANI]: "jani@tkt.hu",
+      [KATA]: "kata@tkt.hu",
+    });
+    await pool.query(
+      `insert into better_auth."user" (id, email, name, "emailVerified") values
+        ($1, 'ida@tkt.hu', 'Ida', true), ($2, 'jani@tkt.hu', 'Jani', true), ($3, 'kata@tkt.hu', 'Kata', true)`,
+      [IDA, JANI, KATA],
+    );
+    const { createCompanyAction } = await import("@/app/(auth)/actions");
+    const {
+      createTicketAction,
+      addTicketMessageAction,
+      updateTicketAction,
+      markTicketReadAction,
+    } = await import("@/app/(dashboard)/tickets/actions");
+    const { updateFeedbackSettingsAction } =
+      await import("@/app/(dashboard)/settings/actions");
+    const { submitFeedbackAction, customerReplyAction } =
+      await import("@/app/visszajelzes/actions");
+    const { getSessionContext } = await import("@/lib/auth");
+    const { withUser } = await import("@/lib/db");
+
+    as(IDA);
+    await expectRedirect(
+      createCompanyAction(null, fd({ name: "Ticket Kft." })),
+      "/",
+    );
+    const company = (await getSessionContext())!.company!;
+    // A tagokat közvetlenül vesszük fel (a meghívást a fenti teszt lefedi); az első belépés létrehozza a profilt
+    for (const u of [JANI, KATA]) {
+      as(u);
+      await getSessionContext();
+    }
+    await pool.query(
+      `insert into memberships (user_id, company_id, role) values ($1, $3, 'member'), ($2, $3, 'member')`,
+      [JANI, KATA, company.id],
+    );
+    for (const u of [JANI, KATA]) {
+      as(u);
+      jar().set("kibent_team", company.id);
+    }
+    const visible = async (u: string) => {
+      as(u);
+      return (
+        (await withUser(
+          u,
+          (tx) =>
+            tx.query<{ id: string; title: string }>(
+              "select id, title from tickets order by number",
+            ),
+          company.id,
+        )) ?? []
+      );
+    };
+
+    // Jani beküld egy hibát
+    as(JANI);
+    expect(
+      await createTicketAction(
+        null,
+        fd({ title: "x", body: "ab", kind: "bug" }),
+      ),
+    ).toMatchObject({ error: expect.any(String) });
+    let ticketId = "";
+    try {
+      await createTicketAction(
+        null,
+        fd({
+          title: "Nem tölt be a naptár",
+          body: "Hétfőn üres oldal.",
+          kind: "bug",
+        }),
+      );
+    } catch (e) {
+      ticketId = String((e as Error).message).replace("REDIRECT:/tickets/", "");
+    }
+    expect(ticketId).toMatch(/^[0-9a-f-]{36}$/);
+    await flushAfter();
+    expect(
+      mails.some((m) => m.to === "ida@tkt.hu" && m.subject.includes("#1")),
+    ).toBe(true);
+
+    // Láthatóság: admin és beküldő igen, másik tag nem
+    expect((await visible(IDA)).map((t) => t.id)).toContain(ticketId);
+    expect((await visible(JANI)).map((t) => t.id)).toContain(ticketId);
+    expect(await visible(KATA)).toEqual([]);
+
+    // Ida számlálója: 1 olvasatlan; megnyitás után 0
+    as(IDA);
+    expect((await getSessionContext())?.ticketCount).toBe(1);
+    await markTicketReadAction(ticketId);
+    expect((await getSessionContext())?.ticketCount).toBe(0);
+
+    // Kata felelős lesz -> látja; tag nem állíthat prioritást/felelőst
+    expect(
+      await updateTicketAction(
+        null,
+        fd({
+          ticketId,
+          status: "in_progress",
+          priority: "high",
+          assignee: KATA,
+        }),
+      ),
+    ).toEqual({ success: "Mentve." });
+    expect((await visible(KATA)).map((t) => t.id)).toContain(ticketId);
+    as(JANI);
+    expect(
+      await updateTicketAction(
+        null,
+        fd({ ticketId, status: "resolved", priority: "low", assignee: "" }),
+      ),
+    ).toMatchObject({
+      error: expect.any(String),
+    });
+
+    // Belső megjegyzés: a beküldő (nem admin, nem felelős) nem látja
+    as(KATA);
+    expect(
+      await addTicketMessageAction(
+        null,
+        fd({ ticketId, body: "Cache gond lesz.", internal: "on" }),
+      ),
+    ).toMatchObject({
+      success: "Belső megjegyzés elmentve.",
+    });
+    as(JANI);
+    const janiMsgs = await withUser(
+      JANI,
+      (tx) =>
+        tx.query<{ body: string }>(
+          "select body from ticket_messages where ticket_id = $1",
+          [ticketId],
+        ),
+      company.id,
+    );
+    expect(janiMsgs?.map((m) => m.body)).not.toContain("Cache gond lesz.");
+    expect(
+      await addTicketMessageAction(
+        null,
+        fd({ ticketId, body: "Köszi!", internal: "on" }),
+      ),
+    ).toMatchObject({ error: expect.any(String) });
+
+    // Ügyfél-visszajelzés: kikapcsolva nincs űrlap
+    as(IDA);
+    expect(
+      await updateFeedbackSettingsAction(null, fd({ enabled: "on" })),
+    ).toMatchObject({ success: expect.any(String) });
+    const slug = (await getSessionContext())!.company!.feedback_slug!;
+    expect(slug).toMatch(/^[a-z0-9]{12}$/);
+
+    mails.length = 0;
+    session.userId = null;
+    // Csapdamező: „siker”, de nem jön létre ticket
+    expect(
+      await submitFeedbackAction(
+        null,
+        fd({
+          slug,
+          name: "Bot",
+          email: "bot@x.hu",
+          kind: "question",
+          title: "Spam spam",
+          body: "spam",
+          website: "http://x",
+        }),
+      ),
+    ).toMatchObject({ done: true });
+    expect(
+      await submitFeedbackAction(
+        null,
+        fd({
+          slug,
+          name: "Ügyfél Ottó",
+          email: "otto@ugyfel.hu",
+          kind: "request",
+          title: "Export kellene",
+          body: "CSV exportot kérnénk.",
+        }),
+      ),
+    ).toEqual({ done: true, email: "otto@ugyfel.hu" });
+    expect(
+      await submitFeedbackAction(
+        null,
+        fd({
+          slug: "nincsilyen",
+          name: "A",
+          email: "a@b.hu",
+          kind: "request",
+          title: "Valami",
+          body: "Szöveg",
+        }),
+      ),
+    ).toMatchObject({
+      error: expect.any(String),
+    });
+    await flushAfter();
+    const ext = (
+      await pool.query(
+        "select id, public_token, status, source from tickets where requester_email = 'otto@ugyfel.hu'",
+      )
+    ).rows;
+    expect(ext).toHaveLength(1);
+    expect(ext[0]).toMatchObject({ status: "new", source: "external" });
+    expect(
+      (
+        await pool.query(
+          "select count(*)::int as n from tickets where title = 'Spam spam'",
+        )
+      ).rows[0].n,
+    ).toBe(0);
+    // Ügyfél visszaigazolást kap a privát linkkel, az admin értesítést
+    expect(mails.find((m) => m.to === "otto@ugyfel.hu")?.text).toContain(
+      `/jegy/${ext[0].public_token}`,
+    );
+    expect(mails.some((m) => m.to === "ida@tkt.hu")).toBe(true);
+
+    // Csapat válasza -> ügyfél emailt kap; belső megjegyzés nem megy ki
+    mails.length = 0;
+    as(IDA);
+    await addTicketMessageAction(
+      null,
+      fd({ ticketId: ext[0].id, body: "Jövő héten jön.", internal: "" }),
+    );
+    await addTicketMessageAction(
+      null,
+      fd({ ticketId: ext[0].id, body: "Titkos megjegyzés", internal: "on" }),
+    );
+    await flushAfter();
+    expect(mails.filter((m) => m.to === "otto@ugyfel.hu")).toHaveLength(1);
+    expect(mails.every((m) => !m.text.includes("Titkos megjegyzés"))).toBe(
+      true,
+    );
+
+    // Válaszra vár -> ügyfél válasza visszanyitja
+    await updateTicketAction(
+      null,
+      fd({
+        ticketId: ext[0].id,
+        status: "waiting",
+        priority: "normal",
+        assignee: "",
+      }),
+    );
+    session.userId = null;
+    expect(
+      await customerReplyAction(
+        null,
+        fd({ token: ext[0].public_token, body: "Köszönöm!" }),
+      ),
+    ).toMatchObject({ success: expect.any(String) });
+    expect(
+      await customerReplyAction(
+        null,
+        fd({ token: "00000000-0000-0000-0000-000000000000", body: "x" }),
+      ),
+    ).toMatchObject({ error: expect.any(String) });
+    expect(
+      (
+        await pool.query("select status from tickets where id = $1", [
+          ext[0].id,
+        ])
+      ).rows[0].status,
+    ).toBe("in_progress");
+    const custView = (
+      await pool.query(
+        "select body from ticket_messages where ticket_id = $1 and not internal order by created_at",
+        [ext[0].id],
+      )
+    ).rows.map((r) => r.body);
+    expect(custView).toEqual([
+      "CSV exportot kérnénk.",
+      "Jövő héten jön.",
+      "Állapot: Folyamatban",
+      "Állapot: Válaszra vár",
+      "Köszönöm!",
+      "Állapot: Folyamatban",
+    ]);
   });
 });

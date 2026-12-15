@@ -88,6 +88,19 @@ export async function updateCompanySecurityAction(_prev: FormState, formData: Fo
   return { success: "Biztonsági beállítások elmentve." };
 }
 
+/** Külső visszajelzés be/ki, illetve új beküldő link (a régi megszűnik). */
+export async function updateFeedbackSettingsAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const ctx = await requireAdmin();
+  const enabled = formData.get("enabled") === "on";
+  const regenerate = formData.get("regenerate") === "1";
+  const res = await run(ctx, "select public.set_feedback_settings($1, $2)", [enabled, regenerate]);
+  if (!res.ok) return { error: res.error };
+  revalidatePath("/", "layout");
+  return {
+    success: regenerate ? "Új link készült, a régi már nem működik." : enabled ? "A beküldő link él." : "A beküldő link kikapcsolva.",
+  };
+}
+
 export async function setMemberRoleAction(userId: string, role: Role): Promise<Result> {
   const parsed = uuidSchema.safeParse(userId);
   if (!parsed.success || (role !== "admin" && role !== "member")) return { ok: false, error: "Érvénytelen adatok." };
@@ -325,7 +338,7 @@ export async function sendInvitationsAction(_prev: InviteState, formData: FormDa
     }),
   );
 
-  revalidatePath("/settings");
+  revalidatePath("/csapat");
   const sent = results.filter((r) => r.status === "sent").length;
   return {
     results,
@@ -363,7 +376,7 @@ export async function resendInvitationAction(id: string): Promise<{ ok: boolean;
     url,
     expiresInDays: INVITE_VALID_DAYS,
   });
-  revalidatePath("/settings");
+  revalidatePath("/csapat");
   if (mail.sent) return { ok: true, message: `Újraküldve: ${row.email}` };
   if (mail.reason === "not_configured") return { ok: true, message: "Meghosszabbítva. Másold ki a linket.", url };
   return { ok: false, message: "Az emailt nem sikerült elküldeni. Próbáld újra később, vagy másold ki a linket.", url };
@@ -374,6 +387,6 @@ export async function revokeInvitationAction(id: string): Promise<Result> {
   if (!parsed.success) return { ok: false, error: "Érvénytelen azonosító." };
   const ctx = await requireAdmin();
   const res = await run(ctx, "delete from company_invitations where id = $1 and accepted_at is null", [parsed.data]);
-  if (res.ok) revalidatePath("/settings");
+  if (res.ok) revalidatePath("/csapat");
   return res;
 }
